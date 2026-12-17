@@ -1,0 +1,374 @@
+const { db } = require('./db');
+const { supabase, ensureStorageBucket } = require('./supabase');
+
+// Dependency-ordered table sync list
+const SYNC_TABLES = [
+  { name: 'users', conflict: 'id', boolCols: ['is_active', 'must_change_password'] },
+  { name: 'departments', conflict: 'id', boolCols: [] },
+  { name: 'semesters', conflict: 'id', boolCols: ['is_active'] },
+  { name: 'staff', conflict: 'id', boolCols: [] },
+  { name: 'subjects', conflict: 'id', boolCols: [] },
+  { name: 'students', conflict: 'id', boolCols: ['face_registered'] },
+  { name: 'classrooms', conflict: 'id', boolCols: ['is_available'] },
+  { name: 'timetable', conflict: 'id', boolCols: ['is_published'] },
+  { name: 'timetable_images', conflict: 'id', boolCols: [] },
+  { name: 'attendance_sessions', conflict: 'id', boolCols: ['require_qr'] },
+  {
+    name: 'attendance_records',
+    conflict: 'id',
+    boolCols: ['location_verified', 'pin_verified', 'face_verified', 'face_fallback_manual', 'qr_verified'],
+  },
+  { name: 'assignments', conflict: 'id', boolCols: [] },
+  { name: 'assignment_submissions', conflict: 'id', boolCols: [] },
+  { name: 'classroom_bookings', conflict: 'id', boolCols: [] },
+  { name: 'live_classes', conflict: 'id', boolCols: [], jsonCols: ['slides_json'] },
+  { name: 'live_class_participants', conflict: 'id', boolCols: ['is_minimized', 'is_online', 'rejoin_locked'] },
+  { name: 'live_class_activities', conflict: 'id', boolCols: [] },
+  { name: 'internal_marks', conflict: 'id', boolCols: ['is_published'] },
+  { name: 'study_materials', conflict: 'id', boolCols: [], notNullCols: ['file_name', 'file_path'] },
+  { name: 'notifications', conflict: 'id', boolCols: [] },
+  { name: 'notification_reads', conflict: 'notification_id,user_id', boolCols: [] },
+  { name: 'notification_dismissals', conflict: 'notification_id,user_id', boolCols: [] },
+  { name: 'students_portal_cards', conflict: 'id', boolCols: [] },
+  { name: 'academic_reports', conflict: 'id', boolCols: [], jsonCols: ['summary_json'] },
+  { name: 'audit_logs', conflict: 'id', boolCols: [] },
+  { name: 'feedback_requests', conflict: 'id', boolCols: [] },
+  { name: 'department_events', conflict: 'id', boolCols: [] },
+  { name: 'system_settings', conflict: 'key', boolCols: [] },
+];
+
+const TABLE_MAP = Object.fromEntries(SYNC_TABLES.map((t) => [t.name, t]));
+const missingTables = new Set();
+const unsupportedColumnsByTable = new Map();
+
+function normalizeRowForPostgres(row, meta) {
+  const out = {};
+  const skipped = unsupportedColumnsByTable.get(meta.name);
+  const boolSet = new Set(meta.boolCols || []);
+  const jsonSet = new Set(meta.jsonCols || []);
+  const notNullSet = new Set(meta.notNullCols || []);
+
+  for (const [k, v] of Object.entries(row)) {
+    if (skipped?.has(k)) continue;
+    if (boolSet.has(k)) {
+      out[k] = Boolean(v);
+    } else if (jsonSet.has(k)) {
+      if (typeof v === 'string') {
+        try {
+          out[k] = JSON.parse(v);
+        } catch {
+          out[k] = null;
+        }
+      } else {
+        out[k] = v ?? null;
+      }
+    } else if (notNullSet.has(k)) {
+      out[k] = v == null ? '' : String(v);
+    } else {
+      out[k] = v === '' ? null : v;
+    }
+  }
+  return out;
+}
+
+function extractMissingColumn(errMessage = '') {
+  const m = errMessage.match(/Could not find the '([^']+)' column/i);
+  return m ? m[1] : null;
+}
+
+async function syncSingleTable(tableName) {
+  if (!supabase || process.env.DB_MODE !== 'supabase') return { synced: 0 };
+  if (missingTables.has(tableName)) return { skipped: true };
+
+  const meta = TABLE_MAP[tableName];
+  if (!meta) return { skipped: true };
+
+  let rows = [];
+  try {
+    rows = db.prepare(`SELECT * FROM ${tableName}`).all();
+  } catch {
+    return { skipped: true };
+  }
+
+  // Upsert local rows if any
+  if (rows.length > 0) {
+    let payload = rows.map((r) => normalizeRowForPostgres(r, meta));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { error } = await supabase.from(tableName).upsert(payload, { onConflict: meta.conflict });
+      if (!error) break;
+
+      if (error.code === 'PGRST205' || /Could not find the table/i.test(error.message || '')) {
+        missingTables.add(tableName);
+        return { missingTable: true, error: error.message };
+      }
+
+      const missingCol = extractMissingColumn(error.message);
+      if (missingCol) {
+        if (!unsupportedColumnsByTable.has(tableName)) {
+          unsupportedColumnsByTable.set(tableName, new Set());
+        }
+        unsupportedColumnsByTable.get(tableName).add(missingCol);
+        payload = rows.map((r) => normalizeRowForPostgres(r, meta));
+        continue;
+      }
+
+      if (tableName === 'live_class_participants' && /live_class_participants_exit_status_check/i.test(error.message || '')) {
+        payload = payload.map((item) => ({
+          ...item,
+          exit_status: ['none', 'pending', 'approved', 'rejected'].includes(item.exit_status) ? item.exit_status : 'none',
+        }));
+        continue;
+      }
+
+      return { error: error.message };
+    }
+  }
+
+  // Reconcile deletions (for single primary-key tables)
+  if (!meta.conflict.includes(',')) {
+    const pk = meta.conflict;
+    const localKeys = new Set(rows.map((r) => String(r[pk])));
+    const { data: remoteRows } = await supabase.from(tableName).select(pk);
+    if (Array.isArray(remoteRows)) {
+      const toDelete = remoteRows.map((r) => String(r[pk])).filter((k) => !localKeys.has(k));
+      if (toDelete.length > 0) {
+        await supabase.from(tableName).delete().in(pk, toDelete);
+      }
+    }
+  }
+
+  return { synced: rows.length };
+}
+
+const pendingTables = new Set();
+let flushTimer = null;
+let flushing = false;
+let activeFlushPromise = null;
+
+async function flushQueuedTables() {
+  if (activeFlushPromise) return activeFlushPromise;
+  if (flushing || pendingTables.size === 0) return;
+  flushing = true;
+  activeFlushPromise = (async () => {
+    try {
+      while (pendingTables.size > 0) {
+        const snapshot = [...pendingTables];
+        pendingTables.clear();
+        // Preserve dependency order
+        for (const meta of SYNC_TABLES) {
+          if (snapshot.includes(meta.name)) {
+            await syncSingleTable(meta.name);
+          }
+        }
+      }
+    } finally {
+      flushing = false;
+      activeFlushPromise = null;
+    }
+  })();
+  return activeFlushPromise;
+}
+
+function scheduleFlush() {
+  if (flushTimer) return;
+  const delayMs = process.env.VERCEL || process.env.VERCEL_ENV ? 0 : 150;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushQueuedTables().catch(() => {});
+  }, delayMs);
+}
+
+async function flushPendingSync() {
+  if (!supabase || process.env.DB_MODE !== 'supabase') return;
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  await flushQueuedTables();
+}
+
+function detectMutatedTables(sql) {
+  const cleaned = String(sql || '').trim();
+  const matches = new Set();
+  const patterns = [
+    /\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi,
+    /\bUPDATE\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+SET\b/gi,
+    /\bDELETE\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi,
+  ];
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(cleaned)) !== null) {
+      const tbl = m[1];
+      if (TABLE_MAP[tbl]) matches.add(tbl);
+    }
+  }
+  return [...matches];
+}
+
+let hookInstalled = false;
+
+function installMutationSyncHook() {
+  if (hookInstalled || !supabase || process.env.DB_MODE !== 'supabase') return;
+  hookInstalled = true;
+
+  const originalPrepare = db.prepare.bind(db);
+  db.prepare = function patchedPrepare(sql) {
+    const stmt = originalPrepare(sql);
+    const mutatedTables = detectMutatedTables(sql);
+    if (mutatedTables.length > 0 && typeof stmt.run === 'function') {
+      const originalRun = stmt.run.bind(stmt);
+      stmt.run = function patchedRun(...args) {
+        const result = originalRun(...args);
+        mutatedTables.forEach((t) => pendingTables.add(t));
+        scheduleFlush();
+        return result;
+      };
+    }
+    return stmt;
+  };
+}
+
+function normalizeValueForSqlite(val, colName, meta) {
+  if (val === undefined || val === null) return null;
+  const boolSet = new Set(meta.boolCols || []);
+  const jsonSet = new Set(meta.jsonCols || []);
+  if (boolSet.has(colName)) {
+    return val ? 1 : 0;
+  }
+  if (jsonSet.has(colName)) {
+    return typeof val === 'string' ? val : JSON.stringify(val);
+  }
+  if (typeof val === 'boolean') {
+    return val ? 1 : 0;
+  }
+  if (typeof val === 'object') {
+    return JSON.stringify(val);
+  }
+  return val;
+}
+
+async function pullFromSupabaseToSqlite() {
+  if (!supabase || process.env.DB_MODE !== 'supabase') {
+    return { pulled: false, tables: 0 };
+  }
+
+  // Check if remote Supabase already has user records; if empty, preserve local seed to upload
+  const { data: remoteUsers, error: userErr } = await supabase.from('users').select('id').limit(1);
+  if (userErr || !Array.isArray(remoteUsers) || remoteUsers.length === 0) {
+    return { pulled: false, tables: 0 };
+  }
+
+  const fetched = await Promise.all(
+    SYNC_TABLES.map(async (meta) => {
+      try {
+        const { data, error } = await supabase.from(meta.name).select('*');
+        if (error) {
+          if (error.code === 'PGRST205' || /Could not find the table/i.test(error.message || '')) {
+            missingTables.add(meta.name);
+          }
+          return { meta, rows: null, error };
+        }
+        return { meta, rows: Array.isArray(data) ? data : [], error: null };
+      } catch (err) {
+        return { meta, rows: null, error: err };
+      }
+    })
+  );
+
+  let hydratedTables = 0;
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    for (const { meta, rows } of fetched) {
+      if (!rows) continue;
+      let sqliteCols = [];
+      try {
+        sqliteCols = db.prepare(`PRAGMA table_info(${meta.name})`).all().map((c) => c.name);
+      } catch {
+        continue;
+      }
+      if (sqliteCols.length === 0) continue;
+
+      db.prepare(`DELETE FROM ${meta.name}`).run();
+      if (rows.length > 0) {
+        const activeCols = sqliteCols.filter((c) =>
+          rows.some((r) => Object.prototype.hasOwnProperty.call(r, c) && r[c] !== undefined)
+        );
+        if (activeCols.length > 0) {
+          const placeholders = activeCols.map(() => '?').join(', ');
+          const insertStmt = db.prepare(
+            `INSERT OR REPLACE INTO ${meta.name} (${activeCols.join(', ')}) VALUES (${placeholders})`
+          );
+          for (const row of rows) {
+            const values = activeCols.map((c) => normalizeValueForSqlite(row[c], c, meta));
+            insertStmt.run(...values);
+          }
+        }
+      }
+      hydratedTables++;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  return { pulled: true, tables: hydratedTables };
+}
+
+async function syncAllToSupabase() {
+  if (!supabase || process.env.DB_MODE !== 'supabase') {
+    return { enabled: false, syncedTables: 0, missingTables: [] };
+  }
+
+  await ensureStorageBucket();
+  let syncedTables = 0;
+  const errors = [];
+
+  for (const meta of SYNC_TABLES) {
+    const res = await syncSingleTable(meta.name);
+    if (res.missingTable) continue;
+    if (res.error) errors.push({ table: meta.name, error: res.error });
+    else syncedTables++;
+  }
+
+  return {
+    enabled: true,
+    syncedTables,
+    totalTables: SYNC_TABLES.length,
+    missingTables: [...missingTables],
+    errors,
+  };
+}
+
+async function initSupabaseSync() {
+  if (!supabase || process.env.DB_MODE !== 'supabase') {
+    return { enabled: false };
+  }
+
+  const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+  if (isServerless) {
+    const pullRes = await pullFromSupabaseToSqlite();
+    installMutationSyncHook();
+    if (pullRes.pulled) {
+      console.log(`[Supabase Sync] Hydrated ${pullRes.tables}/${SYNC_TABLES.length} tables from Supabase into /tmp SQLite`);
+      return { enabled: true, hydratedTables: pullRes.tables, mode: 'pull' };
+    }
+  }
+
+  installMutationSyncHook();
+  const report = await syncAllToSupabase();
+  if (report.missingTables.length > 0) {
+    console.warn(
+      `[Supabase Sync] Synced ${report.syncedTables}/${report.totalTables} tables. Missing tables in Supabase (run updated database/schema.sql): ${report.missingTables.join(', ')}`
+    );
+  } else {
+    console.log(`[Supabase Sync] Connected & synced ${report.syncedTables}/${report.totalTables} tables to ${process.env.SUPABASE_URL}`);
+  }
+  return report;
+}
+
+module.exports = {
+  initSupabaseSync,
+  pullFromSupabaseToSqlite,
+  flushPendingSync,
+  syncAllToSupabase,
+  syncSingleTable,
+};

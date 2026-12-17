@@ -1,0 +1,107 @@
+require('dotenv').config();
+const express = require('express');
+const http = require('http');
+const path = require('path');
+const cors = require('cors');
+const helmet = require('helmet');
+const { Server } = require('socket.io');
+
+// Initialize database schema & seed data on boot
+require('./config/db');
+const { checkSupabaseConnection, SUPABASE_STORAGE_BUCKET } = require('./config/supabase');
+const { initSupabaseSync } = require('./config/supabaseSync');
+const { uploadsRoot } = require('./middleware/uploadMiddleware');
+const { setupLiveClassSocket } = require('./sockets/liveClassSocket');
+
+const authRoutes = require('./routes/authRoutes');
+const studentStaffRoutes = require('./routes/studentStaffRoutes');
+const attendanceRoutes = require('./routes/attendanceRoutes');
+const assignmentRoutes = require('./routes/assignmentRoutes');
+const bookingRoutes = require('./routes/bookingRoutes');
+const timetableRoutes = require('./routes/timetableRoutes');
+const liveClassRoutes = require('./routes/liveClassRoutes');
+const marksReportRoutes = require('./routes/marksReportRoutes');
+const extrasAdminRoutes = require('./routes/extrasAdminRoutes');
+
+const app = express();
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  cors: {
+    origin: process.env.FRONTEND_URL || '*',
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  },
+});
+app.set('io', io);
+setupLiveClassSocket(io);
+
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+const allowedOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const checkCorsOrigin = (origin, callback) => {
+  if (!origin) return callback(null, true);
+  if (
+    allowedOrigins.length === 0 ||
+    allowedOrigins.includes('*') ||
+    allowedOrigins.includes(origin) ||
+    origin.endsWith('.vercel.app') ||
+    /^https?:\/\/localhost(:\d+)?$/.test(origin)
+  ) {
+    return callback(null, true);
+  }
+  return callback(null, false);
+};
+
+app.use(cors({ origin: checkCorsOrigin, credentials: true }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+
+// Static file downloads for uploaded assignments, materials, presentations
+app.use('/uploads', express.static(uploadsRoot));
+
+// Health endpoint
+app.get('/api/health', async (req, res) => {
+  const sb = await checkSupabaseConnection();
+  res.json({
+    status: 'ok',
+    service: 'Annamalai University CSE - SEDMS Backend',
+    dbMode: process.env.DB_MODE || 'sqlite',
+    storageBucket: SUPABASE_STORAGE_BUCKET,
+    supabase: sb,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Mount API routes
+app.use('/api/auth', authRoutes);
+app.use('/api/people', studentStaffRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/assignments', assignmentRoutes);
+app.use('/api/bookings', bookingRoutes);
+app.use('/api/timetable', timetableRoutes);
+app.use('/api/live-classes', liveClassRoutes);
+app.use('/api/academics', marksReportRoutes);
+app.use('/api/department', extrasAdminRoutes);
+
+// Global error handler (including multer file-type/size errors)
+app.use((err, req, res, next) => {
+  if (err) {
+    return res.status(err.status || 400).json({ error: err.message || 'Request failed' });
+  }
+  next();
+});
+
+const PORT = process.env.PORT || 5000;
+if (require.main === module) {
+  initSupabaseSync().catch((err) => {
+    console.warn('[Supabase Sync] Startup sync skipped:', err.message);
+  });
+  server.listen(PORT, () => {
+    console.log(`SEDMS Backend + Socket.IO server running on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = { app, server, io };

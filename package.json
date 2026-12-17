@@ -1,0 +1,16 @@
+{
+  "name": "student-engineering-department-management",
+  "version": "1.0.0",
+  "description": "Student Engineering Department Management System (SEDMS) - Annamalai University CSE",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "start": "node scripts/dev.js",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "start:backend": "npm --prefix backend start",
+    "start:face": "python face-recognition-service/app.py",
+    "test:backend": "npm --prefix backend test"
+  }
+}

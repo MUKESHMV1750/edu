@@ -1,0 +1,154 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    background: #F5F7FB;
+    color: #1E293B;
+    min-height: 100vh;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+}
+
+.hero-gradient {
+  background: linear-gradient(135deg, #1E293B 0%, #273874 52%, #4353D8 100%);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+/* Smooth page fade transition matching prototype */
+@keyframes screenFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.screen-fade {
+  animation: screenFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Onboarding soft gradient */
+.onboarding-bg {
+  background: linear-gradient(180deg, #E5EAFF 0%, #F1F4FF 42%, #FFFFFF 100%);
+}
+
+/* Dark Theme Overrides (toggled from Navbar or Profile Appearance) */
+.theme-dark {
+  background: #0F1626 !important;
+  color: #F8FAFC !important;
+}
+.theme-dark .bg-appBg {
+  background-color: #0F1626 !important;
+}
+.theme-dark .bg-white,
+.theme-dark .bg-white\/95,
+.theme-dark .bg-white\/85 {
+  background-color: #192236 !important;
+  color: #F1F5F9 !important;
+  border-color: #26324B !important;
+}
+.theme-dark .bg-slate-50,
+.theme-dark .bg-slate-50\/70,
+.theme-dark .bg-gray-50 {
+  background-color: #141C2E !important;
+  border-color: #26324B !important;
+}
+.theme-dark .bg-slate-100,
+.theme-dark .bg-gray-100 {
+  background-color: #222D45 !important;
+  color: #E2E8F0 !important;
+}
+.theme-dark .bg-brandSoft,
+.theme-dark .bg-brandSoft\/90 {
+  background-color: #232E4A !important;
+  border-color: #314066 !important;
+}
+.theme-dark .text-slateDark,
+.theme-dark .text-slate-900,
+.theme-dark .text-slate-800 {
+  color: #F8FAFC !important;
+}
+.theme-dark .text-slate-700,
+.theme-dark .text-slate-600 {
+  color: #CBD5E1 !important;
+}
+.theme-dark .text-slate-500,
+.theme-dark .text-slate-400,
+.theme-dark .text-gray-500,
+.theme-dark .text-gray-400 {
+  color: #94A3B8 !important;
+}
+.theme-dark .border-slate-200,
+.theme-dark .border-slate-100,
+.theme-dark .border-gray-200,
+.theme-dark .border-gray-100 {
+  border-color: #26324B !important;
+}
+.theme-dark input,
+.theme-dark select,
+.theme-dark textarea {
+  background-color: #131B2E !important;
+  color: #F8FAFC !important;
+  border-color: #2E3B59 !important;
+}
+.theme-dark .bg-sky-50 {
+  background-color: rgba(56, 189, 248, 0.15) !important;
+}
+.theme-dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.15) !important;
+}
+.theme-dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+}
+.theme-dark .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.15) !important;
+}
+.theme-dark .bg-indigo-50 {
+  background-color: rgba(91, 107, 248, 0.18) !important;
+}
+.theme-dark .bg-fuchsia-50 {
+  background-color: rgba(217, 70, 239, 0.15) !important;
+}
+
+/* Custom subtle scrollbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(91, 107, 248, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(91, 107, 248, 0.48);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

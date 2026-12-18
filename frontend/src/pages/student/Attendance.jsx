@@ -21,6 +21,19 @@ const STUDENT_CAMPUS_PRESETS = [
   { label: "Phoenix '99 Hall", lat: '11.391600', lng: '79.713800' },
 ];
 
+function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 100) / 100;
+}
+
 export default function StudentAttendance() {
   const [sessions, setSessions] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -233,9 +246,10 @@ export default function StudentAttendance() {
   }, []);
 
   const detectLocation = () => {
-    setCoords((c) => ({ ...c, status: 'Detecting GPS coordinates...' }));
+    setFeedback(null);
+    setCoords((c) => ({ ...c, status: 'Detecting live high-accuracy GPS coordinates...' }));
     if (!navigator.geolocation) {
-      return setCoords({ lat: '11.3917', lng: '79.7136', status: 'Browser GPS unavailable; loaded Annamalai CSE coords' });
+      return setCoords({ lat: '11.391700', lng: '79.713600', status: 'Browser GPS unavailable; loaded Annamalai CSE coords' });
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -245,10 +259,16 @@ export default function StudentAttendance() {
           status: `GPS locked (±${Math.round(pos.coords.accuracy)}m)`,
         });
       },
-      () => {
-        setCoords({ lat: '', lng: '', status: 'GPS permission denied. Enable location or enter campus coordinates.' });
+      (err) => {
+        const msg =
+          err?.code === 1
+            ? 'GPS permission denied. Allow location access or pick a campus preset.'
+            : err?.code === 3
+            ? 'GPS timed out. Retry detection or pick a campus preset.'
+            : 'GPS unavailable. Enable location or enter campus coordinates.';
+        setCoords({ lat: '', lng: '', status: msg });
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   };
 
@@ -292,6 +312,36 @@ export default function StudentAttendance() {
   };
 
   const activeSessions = sessions.filter((s) => s.status === 'active');
+
+  const hasValidStudentCoords =
+    coords.lat !== '' &&
+    coords.lng !== '' &&
+    Number.isFinite(Number(coords.lat)) &&
+    Number.isFinite(Number(coords.lng));
+
+  const hasValidSessionCoords =
+    selectedSession &&
+    selectedSession.latitude !== null &&
+    selectedSession.latitude !== undefined &&
+    selectedSession.longitude !== null &&
+    selectedSession.longitude !== undefined &&
+    Number.isFinite(Number(selectedSession.latitude)) &&
+    Number.isFinite(Number(selectedSession.longitude));
+
+  const liveDistanceMeters =
+    hasValidStudentCoords && hasValidSessionCoords
+      ? calculateDistanceMeters(
+          Number(coords.lat),
+          Number(coords.lng),
+          Number(selectedSession.latitude),
+          Number(selectedSession.longitude)
+        )
+      : null;
+
+  const allowedRadiusMeters = Number(selectedSession?.geofence_radius || 120);
+  const isGeofenceUnrestricted = allowedRadiusMeters >= 50000;
+  const isWithinGeofence =
+    liveDistanceMeters !== null && (isGeofenceUnrestricted || liveDistanceMeters <= allowedRadiusMeters);
 
   const historyList = summary?.history || [];
   const backendConducted = Number(summary?.overall?.conducted ?? 0);
@@ -483,7 +533,9 @@ export default function StudentAttendance() {
                   <div>
                     <h3 className="font-extrabold text-sm text-slateDark">Location-Wise Attendance & Distance Verification</h3>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      Geofenced attendance: Authorized check-in within {selectedSession?.geofence_radius || 120}m of {autoDetails.hall || selectedSession?.room_code || 'Classroom'}
+                      {isGeofenceUnrestricted
+                        ? `Location verification enabled (unrestricted radius) for ${autoDetails.hall || selectedSession?.room_code || 'Classroom'}`
+                        : `Geofenced attendance: Authorized check-in within ${allowedRadiusMeters}m of ${autoDetails.hall || selectedSession?.room_code || 'Classroom'}`}
                     </p>
                   </div>
                 </div>
@@ -621,6 +673,24 @@ export default function StudentAttendance() {
                     <Info className="w-4 h-4 shrink-0" />
                     <span>{coords.status || 'Click "Detect My Live GPS Location" to capture your device coordinates.'}</span>
                   </div>
+                  {liveDistanceMeters !== null && (
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
+                        isWithinGeofence
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : 'bg-rose-50 border-rose-200 text-rose-600'
+                      }`}
+                    >
+                      <span>
+                        {isGeofenceUnrestricted
+                          ? `Distance from classroom: ${liveDistanceMeters}m (Geofence unrestricted)`
+                          : `Distance from classroom: ${liveDistanceMeters}m / Allowed: ${allowedRadiusMeters}m`}
+                      </span>
+                      <span>
+                        {isWithinGeofence ? 'Inside Authorized Range' : 'Outside Authorized Range — move closer'}
+                      </span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCoords({ lat: '11.391700', lng: '79.713600', status: 'Loaded Default: Campus Coordinate (Annamalai University CSE).' })}

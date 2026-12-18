@@ -70,8 +70,8 @@ export default function Login() {
           <div className="my-4 flex items-center justify-center">
             <img
               src={eduImg}
-              alt="Annamalai University Logo"
-              className="w-full max-w-[260px] max-h-[240px] object-contain rounded-2xl drop-shadow-sm"
+              alt="EduSync — Integrated Smart Academic Management"
+              className="w-full max-w-[420px] object-contain rounded-2xl bg-white p-2.5 shadow-card"
             />
           </div>
 

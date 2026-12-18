@@ -56,10 +56,21 @@ async function createAttendanceSession(req, res) {
 
     const defaultLat = isStandardRoom && !trimmedRoom ? (dept?.campus_lat ?? classroom.latitude) : classroom.latitude;
     const defaultLng = isStandardRoom && !trimmedRoom ? (dept?.campus_lng ?? classroom.longitude) : classroom.longitude;
-    const lat = customLat !== undefined && customLat !== '' ? Number(customLat) : defaultLat;
-    const lng = customLng !== undefined && customLng !== '' ? Number(customLng) : defaultLng;
-    const baseRadius = geofenceRadius ? Number(geofenceRadius) : (classroom.geofence_radius || dept?.default_geofence_radius || 120);
-    const radius = geofenceEnabled === false || geofenceEnabled === 'false' ? 50000 : baseRadius;
+    const lat = customLat !== undefined && customLat !== '' ? Number(customLat) : Number(defaultLat);
+    const lng = customLng !== undefined && customLng !== '' ? Number(customLng) : Number(defaultLng);
+    const parsedRadius = geofenceRadius !== undefined && geofenceRadius !== '' ? Number(geofenceRadius) : (classroom.geofence_radius || dept?.default_geofence_radius || 120);
+    const isGeofenceEnabled = !(geofenceEnabled === false || geofenceEnabled === 'false');
+
+    if (isGeofenceEnabled) {
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+        return res.status(400).json({ error: 'Valid classroom Latitude and Longitude coordinates are required when Location Verification is enabled.' });
+      }
+      if (!Number.isFinite(parsedRadius) || parsedRadius < 1) {
+        return res.status(400).json({ error: 'Geofence radius must be at least 1 meter.' });
+      }
+    }
+
+    const radius = isGeofenceEnabled ? parsedRadius : 50000;
 
     db.prepare(`
       INSERT INTO attendance_sessions (
@@ -323,10 +334,19 @@ async function markAttendance(req, res) {
       return res.status(403).json({ error: 'You are not enrolled in this semester/section session' });
     }
 
+    const hasLat = latitude !== undefined && latitude !== null && String(latitude).trim() !== '';
+    const hasLng = longitude !== undefined && longitude !== null && String(longitude).trim() !== '';
+    const parsedLat = Number(latitude);
+    const parsedLng = Number(longitude);
+
+    if (!hasLat || !hasLng || !Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      return res.status(400).json({ error: 'Valid GPS latitude and longitude coordinates are required for location verification.' });
+    }
+
     // 1. Backend Location & Geofence Verification
     const geoCheck = validateGeofence(
-      Number(latitude), Number(longitude),
-      session.latitude, session.longitude, session.geofence_radius
+      parsedLat, parsedLng,
+      Number(session.latitude), Number(session.longitude), Number(session.geofence_radius)
     );
 
     if (!geoCheck.valid) {
@@ -334,13 +354,13 @@ async function markAttendance(req, res) {
       db.prepare(`
         INSERT INTO attendance_records (
           id, session_id, student_id, status, location_verified, distance_meters,
-          student_lat, student_lng, pin_verified, face_verified, qr_verified
+          student_lat, student_lng, pin_verified, face_verified, face_fallback_manual, qr_verified
         )
-        VALUES (?, ?, ?, 'Not Present', 0, ?, ?, ?, 0, 0, 0)
+        VALUES (?, ?, ?, 'Not Present', 0, ?, ?, ?, 0, 0, 0, 0)
         ON CONFLICT(session_id, student_id) DO UPDATE SET
           status = 'Not Present', location_verified = 0, distance_meters = excluded.distance_meters,
           student_lat = excluded.student_lat, student_lng = excluded.student_lng, marked_at = datetime('now')
-      `).run(uuid(), session.id, student.id, geoCheck.distanceMeters, Number(latitude) || null, Number(longitude) || null);
+      `).run(uuid(), session.id, student.id, geoCheck.distanceMeters, parsedLat, parsedLng);
 
       return res.status(403).json({
         status: 'Not Present',

@@ -20,13 +20,24 @@ function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
 function validateGeofence(studentLat, studentLng, targetLat, targetLng, radiusMeters) {
   if (
     typeof studentLat !== 'number' || typeof studentLng !== 'number' ||
-    Number.isNaN(studentLat) || Number.isNaN(studentLng)
+    !Number.isFinite(studentLat) || !Number.isFinite(studentLng)
   ) {
     return { valid: false, distanceMeters: null, reason: 'Invalid GPS coordinates provided' };
   }
 
+  if (
+    typeof targetLat !== 'number' || typeof targetLng !== 'number' ||
+    !Number.isFinite(targetLat) || !Number.isFinite(targetLng) ||
+    typeof radiusMeters !== 'number' || !Number.isFinite(radiusMeters) || radiusMeters <= 0
+  ) {
+    return { valid: false, distanceMeters: null, reason: 'Session classroom GPS coordinates or radius are invalid' };
+  }
+
   // Reject impossible coordinates
-  if (studentLat < -90 || studentLat > 90 || studentLng < -180 || studentLng > 180) {
+  if (
+    studentLat < -90 || studentLat > 90 || studentLng < -180 || studentLng > 180 ||
+    targetLat < -90 || targetLat > 90 || targetLng < -180 || targetLng > 180
+  ) {
     return { valid: false, distanceMeters: null, reason: 'Out-of-range GPS coordinates' };
   }
 

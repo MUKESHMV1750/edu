@@ -32,7 +32,7 @@ export default function AttendanceManagement() {
 
   const [mainView, setMainView] = useState('sessions'); // 'sessions' | 'create' | 'reports'
   const [reportTab, setReportTab] = useState('dashboard'); // 'dashboard' | 'corrections'
-  const [showAdvancedGps, setShowAdvancedGps] = useState(false);
+  const [showAdvancedGps, setShowAdvancedGps] = useState(true);
   const [showPresets, setShowPresets] = useState(false);
   const [gpsStatus, setGpsStatus] = useState('');
   const [starting, setStarting] = useState(false);
@@ -169,10 +169,16 @@ export default function AttendanceManagement() {
         }));
         setGpsStatus(`Live GPS locked (±${Math.round(pos.coords.accuracy)}m).`);
       },
-      () => {
-        setGpsStatus('GPS permission denied. Click "Default: Campus Coordinate" or pick a landmark preset.');
+      (err) => {
+        if (err?.code === 1) {
+          setGpsStatus('GPS permission denied. Allow location access or pick a landmark preset.');
+        } else if (err?.code === 3) {
+          setGpsStatus('GPS detection timed out. Retry or pick a landmark preset.');
+        } else {
+          setGpsStatus('GPS position unavailable. Click "Default: Campus Coordinate" or pick a preset.');
+        }
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   };
 
@@ -184,6 +190,28 @@ export default function AttendanceManagement() {
 
   const handleStartSession = async (e) => {
     e.preventDefault();
+    setNotice(null);
+
+    if (form.geofenceEnabled) {
+      const lat = Number(form.customLat);
+      const lng = Number(form.customLng);
+      const rad = Number(form.geofenceRadius);
+      if (
+        form.customLat === '' || form.customLng === '' ||
+        !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+        !Number.isFinite(lng) || lng < -180 || lng > 180
+      ) {
+        setShowAdvancedGps(true);
+        setNotice({ type: 'error', text: 'Enter valid Latitude and Longitude coordinates (or click Detect My Live GPS Location).' });
+        return;
+      }
+      if (!Number.isFinite(rad) || rad < 1) {
+        setShowAdvancedGps(true);
+        setNotice({ type: 'error', text: 'Select a valid Geofence Radius (e.g. 5m, 10m, 20m, 30m).' });
+        return;
+      }
+    }
+
     setStarting(true);
     setNotice(null);
     try {
@@ -653,13 +681,32 @@ export default function AttendanceManagement() {
                     </div>
                   </div>
                   {form.geofenceEnabled && (
-                    <div className="flex items-center gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-bold text-gray-500">Radius:</span>
+                      {[5, 10, 20, 30].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setForm((f) => ({ ...f, geofenceRadius: r }))}
+                          className={`h-8 px-3 rounded-full font-extrabold border transition ${
+                            Number(form.geofenceRadius) === r
+                              ? 'bg-brand text-white border-brand shadow-sm'
+                              : 'bg-white text-slateDark border-slate-200 hover:border-brand hover:text-brand'
+                          }`}
+                        >
+                          {r}m
+                        </button>
+                      ))}
                       <select
                         value={form.geofenceRadius}
                         onChange={(e) => setForm({ ...form, geofenceRadius: Number(e.target.value) })}
                         className="h-9 px-3 rounded-full border border-slate-200 bg-appBg font-bold text-slateDark"
                       >
+                        <option value={5}>5m</option>
+                        <option value={10}>10m</option>
+                        <option value={20}>20m</option>
+                        <option value={30}>30m</option>
+                        <option value={50}>50m</option>
                         <option value={80}>80m</option>
                         <option value={100}>100m</option>
                         <option value={120}>120m</option>
@@ -853,7 +900,7 @@ export default function AttendanceManagement() {
                             QR
                           </span>
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[10px] font-extrabold">
-                            <MapPin className="w-3 h-3" /> &le; {s.geofence_radius}m
+                            <MapPin className="w-3 h-3" /> {Number(s.geofence_radius) >= 50000 ? 'No Geofence' : `≤ ${s.geofence_radius}m`}
                           </span>
                         </div>
                       </td>

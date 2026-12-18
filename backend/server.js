@@ -23,6 +23,14 @@ const extrasAdminRoutes = require('./routes/extrasAdminRoutes');
 
 const app = express();
 const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+if (
+  !process.env.DB_MODE &&
+  isServerless &&
+  process.env.SUPABASE_URL &&
+  (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY)
+) {
+  process.env.DB_MODE = 'supabase';
+}
 const server = http.createServer(app);
 
 let io;
@@ -67,13 +75,14 @@ const checkCorsOrigin = (origin, callback) => {
 };
 
 app.use(cors({ origin: checkCorsOrigin, credentials: true }));
+app.options('*', cors({ origin: checkCorsOrigin, credentials: true }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 if (isServerless) {
   let serverlessInitPromise = null;
   let lastPullAt = 0;
-  const PULL_TTL_MS = 3000;
+  const PULL_TTL_MS = 1500;
 
   const ensureReady = async (req) => {
     if (!serverlessInitPromise) {

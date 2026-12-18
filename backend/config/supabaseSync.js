@@ -339,18 +339,26 @@ async function syncAllToSupabase() {
 }
 
 async function initSupabaseSync() {
+  const { seedDatabase } = require('./db');
+
   if (!supabase || process.env.DB_MODE !== 'supabase') {
+    seedDatabase();
     return { enabled: false };
   }
 
   const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
   if (isServerless) {
-    const pullRes = await pullFromSupabaseToSqlite();
+    const pullRes = await Promise.race([
+      pullFromSupabaseToSqlite(),
+      new Promise((resolve) => setTimeout(() => resolve({ pulled: false, timedOut: true }), 4500)),
+    ]);
     installMutationSyncHook();
     if (pullRes.pulled) {
       console.log(`[Supabase Sync] Hydrated ${pullRes.tables}/${SYNC_TABLES.length} tables from Supabase into /tmp SQLite`);
       return { enabled: true, hydratedTables: pullRes.tables, mode: 'pull' };
     }
+    seedDatabase();
+    return { enabled: true, hydratedTables: 0, mode: pullRes.timedOut ? 'seed-timeout-fallback' : 'seed' };
   }
 
   installMutationSyncHook();

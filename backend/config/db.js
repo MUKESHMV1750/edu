@@ -749,9 +749,12 @@ function seedDatabase() {
 }
 
 initializeSchema();
-seedDatabase();
+if (!isServerless) {
+  seedDatabase();
+}
 
 module.exports = {
   db,
   uuid,
+  seedDatabase,
 };

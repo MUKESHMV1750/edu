@@ -4,14 +4,12 @@ const http = require('http');
 const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
-const { Server } = require('socket.io');
 
 // Initialize database schema & seed data on boot
 require('./config/db');
 const { checkSupabaseConnection, SUPABASE_STORAGE_BUCKET } = require('./config/supabase');
 const { initSupabaseSync } = require('./config/supabaseSync');
 const { uploadsRoot } = require('./middleware/uploadMiddleware');
-const { setupLiveClassSocket } = require('./sockets/liveClassSocket');
 
 const authRoutes = require('./routes/authRoutes');
 const studentStaffRoutes = require('./routes/studentStaffRoutes');
@@ -36,6 +34,8 @@ if (isServerless) {
     on: () => {},
   };
 } else {
+  const { Server } = require('socket.io');
+  const { setupLiveClassSocket } = require('./sockets/liveClassSocket');
   io = new Server(server, {
     cors: {
       origin: process.env.FRONTEND_URL || '*',

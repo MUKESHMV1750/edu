@@ -24,16 +24,27 @@ const marksReportRoutes = require('./routes/marksReportRoutes');
 const extrasAdminRoutes = require('./routes/extrasAdminRoutes');
 
 const app = express();
+const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 const server = http.createServer(app);
 
-const io = new Server(server, {
-  cors: {
-    origin: process.env.FRONTEND_URL || '*',
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  },
-});
+let io;
+if (isServerless) {
+  const noopRoom = { emit: () => {} };
+  io = {
+    to: () => noopRoom,
+    emit: () => {},
+    on: () => {},
+  };
+} else {
+  io = new Server(server, {
+    cors: {
+      origin: process.env.FRONTEND_URL || '*',
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    },
+  });
+  setupLiveClassSocket(io);
+}
 app.set('io', io);
-setupLiveClassSocket(io);
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 const allowedOrigins = (process.env.FRONTEND_URL || '')
@@ -62,7 +73,15 @@ app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 // Static file downloads for uploaded assignments, materials, presentations
 app.use('/uploads', express.static(uploadsRoot));
 
-// Health endpoint
+// Root & Health endpoints
+app.get('/', (req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'Annamalai University CSE - SEDMS Backend API',
+    health: '/api/health',
+  });
+});
+
 app.get('/api/health', async (req, res) => {
   const sb = await checkSupabaseConnection();
   res.json({

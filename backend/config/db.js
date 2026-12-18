@@ -33,8 +33,14 @@ if (typeof db.transaction !== 'function') {
   };
 }
 
-// Enable WAL and foreign keys
-db.exec('PRAGMA journal_mode = WAL;');
+// Enable WAL locally (skip on serverless ephemeral /tmp filesystems) and foreign keys
+if (!isServerless) {
+  try {
+    db.exec('PRAGMA journal_mode = WAL;');
+  } catch {
+    // Fallback to default journal mode if WAL is unsupported
+  }
+}
 db.exec('PRAGMA foreign_keys = ON;');
 
 function uuid() {

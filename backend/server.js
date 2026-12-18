@@ -22,6 +22,8 @@ const marksReportRoutes = require('./routes/marksReportRoutes');
 const extrasAdminRoutes = require('./routes/extrasAdminRoutes');
 
 const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 if (
   !process.env.DB_MODE &&
@@ -57,17 +59,18 @@ app.set('io', io);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 const allowedOrigins = (process.env.FRONTEND_URL || '')
   .split(',')
-  .map((s) => s.trim())
+  .map((s) => s.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 const checkCorsOrigin = (origin, callback) => {
   if (!origin) return callback(null, true);
+  const normalizedOrigin = origin.replace(/\/+$/, '');
   if (
     allowedOrigins.length === 0 ||
     allowedOrigins.includes('*') ||
-    allowedOrigins.includes(origin) ||
-    origin.endsWith('.vercel.app') ||
-    /^https?:\/\/localhost(:\d+)?$/.test(origin)
+    allowedOrigins.includes(normalizedOrigin) ||
+    normalizedOrigin.endsWith('.vercel.app') ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin)
   ) {
     return callback(null, true);
   }

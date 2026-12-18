@@ -170,11 +170,14 @@ export default function StudentLiveClass() {
   };
 
   useEffect(() => {
-    const socketUrl = import.meta.env.VITE_API_URL || undefined;
-    const socket = io(socketUrl, { transports: ['websocket', 'polling'], reconnectionAttempts: 3 });
+    const apiBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+    const isVercelBackend = apiBase.includes('.vercel.app');
+    const socket = isVercelBackend
+      ? null
+      : io(apiBase || undefined, { transports: ['websocket', 'polling'], reconnectionAttempts: 3 });
     socketRef.current = socket;
 
-    socket.on('sync-state', ({ liveClassId, currentSlide: srvSlide, status }) => {
+    socket?.on('sync-state', ({ liveClassId, currentSlide: srvSlide, status }) => {
       setActiveClass((prev) => {
         if (!prev || prev.id !== liveClassId) return prev;
         return { ...prev, current_slide: srvSlide, status };
@@ -182,7 +185,7 @@ export default function StudentLiveClass() {
       setCurrentSlide(srvSlide);
     });
 
-    socket.on('slide-changed', ({ liveClassId, currentSlide: newSlide }) => {
+    socket?.on('slide-changed', ({ liveClassId, currentSlide: newSlide }) => {
       setActiveClass((prev) => {
         if (!prev || prev.id !== liveClassId) return prev;
         return { ...prev, current_slide: newSlide };
@@ -190,7 +193,7 @@ export default function StudentLiveClass() {
       setCurrentSlide(newSlide);
     });
 
-    socket.on('class-status-changed', ({ liveClassId, status }) => {
+    socket?.on('class-status-changed', ({ liveClassId, status }) => {
       setActiveClass((prev) => (prev && prev.id === liveClassId ? { ...prev, status } : prev));
       if (status === 'ended') {
         setWarningPopup(null);
@@ -199,7 +202,7 @@ export default function StudentLiveClass() {
       loadClasses();
     });
 
-    socket.on('exit-decision', ({ liveClassId, studentId, decision, participantState: updatedState }) => {
+    socket?.on('exit-decision', ({ liveClassId, studentId, decision, participantState: updatedState }) => {
       if (studentId !== user?.profile?.id) return;
       setParticipantState(updatedState);
       if (decision === 'approved') {
@@ -221,7 +224,7 @@ export default function StudentLiveClass() {
       loadClasses();
     });
 
-    socket.on('join-decision', ({ liveClassId, studentId, decision, participantState: updatedState, liveClass: approvedClass }) => {
+    socket?.on('join-decision', ({ liveClassId, studentId, decision, participantState: updatedState, liveClass: approvedClass }) => {
       if (studentId !== user?.profile?.id) return;
       setParticipantState(updatedState);
       if (decision === 'approved' && approvedClass) {
@@ -240,7 +243,7 @@ export default function StudentLiveClass() {
       loadClasses();
     });
 
-    socket.on('rejoin-decision', ({ liveClassId, studentId, decision, participantState: updatedState, liveClass: approvedClass }) => {
+    socket?.on('rejoin-decision', ({ liveClassId, studentId, decision, participantState: updatedState, liveClass: approvedClass }) => {
       if (studentId !== user?.profile?.id) return;
       setParticipantState(updatedState);
       if (decision === 'approved') {
@@ -280,7 +283,7 @@ export default function StudentLiveClass() {
 
     return () => {
       clearInterval(pollTimer);
-      socket.disconnect();
+      socket?.disconnect();
     };
   }, [user?.profile?.id]);
 

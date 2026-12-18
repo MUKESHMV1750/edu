@@ -75,6 +75,13 @@ async function storeUploadedFile(localFilePath, destFolder, originalName) {
         const { data } = supabase.storage
           .from(SUPABASE_STORAGE_BUCKET)
           .getPublicUrl(storagePath);
+        if (process.env.VERCEL || process.env.VERCEL_ENV) {
+          try {
+            if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+          } catch {
+            // ignore /tmp cleanup error
+          }
+        }
         return {
           storage: 'supabase',
           path: data.publicUrl,

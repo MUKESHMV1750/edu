@@ -54,11 +54,14 @@ export default function LiveClassManagement() {
 
   useEffect(() => {
     loadAll();
-    const socketUrl = import.meta.env.VITE_API_URL || undefined;
-    const socket = io(socketUrl, { transports: ['websocket', 'polling'], reconnectionAttempts: 3 });
+    const apiBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+    const isVercelBackend = apiBase.includes('.vercel.app');
+    const socket = isVercelBackend
+      ? null
+      : io(apiBase || undefined, { transports: ['websocket', 'polling'], reconnectionAttempts: 3 });
     socketRef.current = socket;
 
-    socket.on('participants-updated', ({ liveClassId, participants: list, activities: actList }) => {
+    socket?.on('participants-updated', ({ liveClassId, participants: list, activities: actList }) => {
       setActiveClass((prev) => {
         if (prev && prev.id === liveClassId) {
           setParticipants(list || []);
@@ -69,7 +72,7 @@ export default function LiveClassManagement() {
       loadAll();
     });
 
-    socket.on('activity-updated', () => {
+    socket?.on('activity-updated', () => {
       loadAll();
     });
 
@@ -88,7 +91,7 @@ export default function LiveClassManagement() {
 
     return () => {
       clearInterval(pollTimer);
-      socket.disconnect();
+      socket?.disconnect();
     };
   }, []);
 

@@ -137,11 +137,11 @@ async function createLiveClass(req, res) {
     let slides = [];
 
     if (req.file) {
+      slides = await extractSlidesFromFile(req.file.path, req.file.originalname, cleanTitle);
       const stored = await storeUploadedFile(req.file.path, 'presentations', req.file.originalname);
       fileName = stored.fileName;
       filePath = stored.path;
       fileType = path.extname(req.file.originalname).replace('.', '').toLowerCase();
-      slides = await extractSlidesFromFile(req.file.path, req.file.originalname, cleanTitle);
     } else {
       slides = [
         { slideNumber: 1, title: cleanTitle, bullets: ['Annamalai University — Department of CSE', `Instructor: ${staffRow.name}`, 'Live Interactive Session'] },

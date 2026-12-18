@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { db } = require('../config/db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'sedms_annamalai_cse_super_secret_key_2026';
+const JWT_SECRET = process.env.JWT_SECRET || 'sedms-local-dev-only-jwt-fallback';
 if ((process.env.VERCEL_ENV === 'production' || process.env.NODE_ENV === 'production') && !process.env.JWT_SECRET) {
   console.warn('[Security Warning] JWT_SECRET environment variable is not set; using fallback key.');
 }

@@ -112,6 +112,7 @@ export default function App() {
             <Route path="marks" element={<MarksManagement />} />
             <Route path="reports" element={<ReportsAndMaterials mode="reports" />} />
             <Route path="materials" element={<ReportsAndMaterials mode="materials" />} />
+            <Route path="students-portal" element={<StudentsPortal />} />
             <Route path="logout-timing" element={<StudentLogoutTiming />} />
           </Route>
 

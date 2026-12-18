@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, UserCheck, ClipboardList, Calendar, Building2,
-  Presentation, Award, FileText, BookOpen, MessageSquare, UserCircle, Home, Plus, Globe,
+  Presentation, Award, FileText, BookOpen, UserCircle, Home, Plus, Globe,
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Sidebar from '../components/Sidebar';
@@ -21,7 +21,6 @@ const studentMenu = [
   { to: '/student/marks', label: 'Midterm Exam Marks', icon: Award },
   { to: '/student/report', label: 'Academic Report PDF', icon: FileText },
   { to: '/student/materials', label: 'Study Materials', icon: BookOpen },
-  { to: '/student/feedback', label: 'Feedback & Events', icon: MessageSquare },
   { to: '/student/students-portal', label: "Students' Portal", icon: Globe },
 ];
 

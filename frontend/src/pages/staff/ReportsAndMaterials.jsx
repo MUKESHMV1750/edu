@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, CalendarDays, Trash2, Upload, Plus } from 'lucide-react';
-import api from '../../services/api';
+import React, { useEffect, useRef, useState } from 'react';
+import { BookOpen, CalendarDays, Trash2, Upload, Plus, Eye, Download, X, ExternalLink, FileText } from 'lucide-react';
+import api, { getFileUrl } from '../../services/api';
 import { fetchStudentReportData } from '../../services/reportService';
 import PDFReport from '../../components/PDFReport';
 
@@ -15,6 +15,10 @@ export default function ReportsAndMaterials({ mode = 'reports' }) {
   const [events, setEvents] = useState([]);
   const [matForm, setMatForm] = useState({ title: '', description: '', subjectId: '', semester: 3, category: 'Lecture Notes' });
   const [matFile, setMatFile] = useState(null);
+  const [uploadingMat, setUploadingMat] = useState(false);
+  const [matNotice, setMatNotice] = useState(null);
+  const [previewMaterial, setPreviewMaterial] = useState(null);
+  const matFileInputRef = useRef(null);
   const [evtForm, setEvtForm] = useState({ title: '', category: 'Workshop', eventDate: '', venue: '', description: '' });
 
   const loadAll = async () => {
@@ -32,7 +36,9 @@ export default function ReportsAndMaterials({ mode = 'reports' }) {
     setEvents(evtRes.data.events || []);
 
     if (stus.length && !selectedStudentId) setSelectedStudentId(stus[0].id);
-    if (subs.length && !matForm.subjectId) setMatForm((f) => ({ ...f, subjectId: subs[0].id }));
+    if (subs.length && !matForm.subjectId) {
+      setMatForm((f) => ({ ...f, subjectId: subs[0].id, semester: subs[0].semester || 3 }));
+    }
   };
 
   useEffect(() => {
@@ -47,13 +53,46 @@ export default function ReportsAndMaterials({ mode = 'reports' }) {
 
   const uploadMaterial = async (e) => {
     e.preventDefault();
-    const fd = new FormData();
-    Object.entries(matForm).forEach(([k, v]) => fd.append(k, v));
-    if (matFile) fd.append('file', matFile);
-    await api.post('/department/materials', fd);
-    setMatForm((f) => ({ ...f, title: '', description: '' }));
-    setMatFile(null);
-    loadAll();
+    setMatNotice(null);
+    if (!matFile) {
+      setMatNotice({ type: 'error', text: 'Please select a PDF file to upload.' });
+      return;
+    }
+    setUploadingMat(true);
+    try {
+      const fd = new FormData();
+      Object.entries(matForm).forEach(([k, v]) => fd.append(k, v));
+      fd.append('file', matFile);
+      await api.post('/department/materials', fd);
+      setMatForm((f) => ({ ...f, title: '', description: '' }));
+      setMatFile(null);
+      if (matFileInputRef.current) matFileInputRef.current.value = '';
+      setMatNotice({ type: 'success', text: 'PDF uploaded and published for students.' });
+      await loadAll();
+    } catch (err) {
+      setMatNotice({ type: 'error', text: err.response?.data?.error || 'Failed to upload PDF material.' });
+    } finally {
+      setUploadingMat(false);
+    }
+  };
+
+  const handleDownloadMaterial = async (m) => {
+    const url = getFileUrl(m.file_path);
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error('Download failed');
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = m.file_name || 'study-material.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const createEvent = async (e) => {
@@ -104,12 +143,33 @@ export default function ReportsAndMaterials({ mode = 'reports' }) {
             <form onSubmit={uploadMaterial} className="bg-white rounded-2xl border border-slate-100 p-5 shadow-card space-y-3">
               <h3 className="font-extrabold text-sm text-slateDark flex items-center gap-2">
                 <span className="w-8 h-8 rounded-xl bg-brandSoft text-brand flex items-center justify-center"><BookOpen className="w-4 h-4" /></span>
-                Upload Study Material
+                Upload Study Material (PDF)
               </h3>
+              {matNotice && (
+                <div className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                  matNotice.type === 'success' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'
+                }`}>
+                  {matNotice.text}
+                </div>
+              )}
               <input required placeholder="Material Title" value={matForm.title} onChange={(e) => setMatForm({ ...matForm, title: e.target.value })} className="w-full h-10 px-3.5 rounded-xl bg-appBg border border-slate-200 text-xs" />
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <select value={matForm.subjectId} onChange={(e) => setMatForm({ ...matForm, subjectId: e.target.value })} className="h-10 px-3 rounded-xl bg-appBg border border-slate-200 font-semibold">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <select
+                  value={matForm.subjectId}
+                  onChange={(e) => {
+                    const sub = subjects.find((s) => s.id === e.target.value);
+                    setMatForm({ ...matForm, subjectId: e.target.value, semester: sub?.semester || matForm.semester });
+                  }}
+                  className="h-10 px-3 rounded-xl bg-appBg border border-slate-200 font-semibold"
+                >
                   {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}
+                </select>
+                <select
+                  value={matForm.semester}
+                  onChange={(e) => setMatForm({ ...matForm, semester: Number(e.target.value) })}
+                  className="h-10 px-3 rounded-xl bg-appBg border border-slate-200 font-semibold"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => <option key={sem} value={sem}>Semester {sem}</option>)}
                 </select>
                 <select value={matForm.category} onChange={(e) => setMatForm({ ...matForm, category: e.target.value })} className="h-10 px-3 rounded-xl bg-appBg border border-slate-200 font-semibold">
                   <option>Lecture Notes</option>
@@ -118,19 +178,67 @@ export default function ReportsAndMaterials({ mode = 'reports' }) {
                   <option>Reference Material</option>
                 </select>
               </div>
-              <textarea placeholder="Description" rows={2} value={matForm.description} onChange={(e) => setMatForm({ ...matForm, description: e.target.value })} className="w-full px-3.5 py-2 rounded-xl bg-appBg border border-slate-200 text-xs" />
-              <input type="file" onChange={(e) => setMatFile(e.target.files?.[0])} className="w-full max-w-full min-w-0 text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-brandSoft file:text-brand file:font-bold" />
-              <button type="submit" className="w-full py-2.5 rounded-full bg-brand hover:bg-brandDark text-white text-xs font-bold shadow-fab flex items-center justify-center gap-1.5">
-                <Upload className="w-3.5 h-3.5" /> Upload Material
+              <textarea placeholder="Description (optional)" rows={2} value={matForm.description} onChange={(e) => setMatForm({ ...matForm, description: e.target.value })} className="w-full px-3.5 py-2 rounded-xl bg-appBg border border-slate-200 text-xs" />
+              <div className="space-y-1">
+                <input
+                  ref={matFileInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  required
+                  onChange={(e) => setMatFile(e.target.files?.[0] || null)}
+                  className="w-full max-w-full min-w-0 text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-brandSoft file:text-brand file:font-bold"
+                />
+                {matFile && (
+                  <p className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
+                    <FileText className="w-3.5 h-3.5" /> {matFile.name} ({Math.max(1, Math.round(matFile.size / 1024))} KB)
+                  </p>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={uploadingMat}
+                className="w-full py-2.5 rounded-full bg-brand hover:bg-brandDark text-white text-xs font-bold shadow-fab flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <Upload className="w-3.5 h-3.5" /> {uploadingMat ? 'Uploading PDF...' : 'Upload PDF Material'}
               </button>
 
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 {materials.map((m) => (
-                  <div key={m.id} className="flex justify-between items-center p-3 rounded-2xl bg-appBg text-xs">
-                    <span><strong className="text-brand">{m.subject_code}</strong>: {m.title} ({m.category})</span>
-                    <button type="button" onClick={() => api.delete(`/department/materials/${m.id}`).then(loadAll)} className="text-rose-500">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                  <div key={m.id} className="flex justify-between items-center gap-2 p-3 rounded-2xl bg-appBg text-xs">
+                    <div className="min-w-0">
+                      <p className="truncate"><strong className="text-brand">{m.subject_code}</strong> (Sem {m.semester}): {m.title}</p>
+                      <p className="text-[11px] text-gray-400 truncate">{m.category} • {m.file_name}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {m.file_path && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewMaterial(m)}
+                            title="View PDF"
+                            className="p-1.5 rounded-full bg-white border border-slate-200 text-brand hover:bg-brandSoft"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadMaterial(m)}
+                            title="Download PDF"
+                            className="p-1.5 rounded-full bg-white border border-slate-200 text-slateDark hover:text-brand"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => api.delete(`/department/materials/${m.id}`).then(loadAll)}
+                        title="Delete"
+                        className="p-1.5 rounded-full bg-rose-50 text-rose-500 hover:bg-rose-500 hover:text-white"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -169,6 +277,48 @@ export default function ReportsAndMaterials({ mode = 'reports' }) {
               </div>
             </form>
           </div>
+
+          {previewMaterial && (
+            <div className="fixed inset-0 z-50 bg-slateDark/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h4 className="font-extrabold text-sm text-slateDark truncate">{previewMaterial.title}</h4>
+                    <p className="text-[11px] text-gray-400 truncate">{previewMaterial.subject_code} • {previewMaterial.file_name}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={getFileUrl(previewMaterial.file_path)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-appBg border border-slate-200 text-xs font-bold text-slateDark hover:text-brand"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> New Tab
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadMaterial(previewMaterial)}
+                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-brand text-white text-xs font-bold hover:bg-brandDark"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMaterial(null)}
+                      className="p-1.5 rounded-full bg-appBg text-gray-500 hover:text-slateDark"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <iframe
+                  title={previewMaterial.title}
+                  src={getFileUrl(previewMaterial.file_path)}
+                  className="w-full flex-1 bg-slate-50"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

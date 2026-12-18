@@ -29,25 +29,27 @@ function listStudyMaterials(req, res) {
 
 async function createStudyMaterial(req, res) {
   try {
-    const { title, description = '', subjectId, semester = 3, category = 'Lecture Notes' } = req.body;
+    const { title, description = '', subjectId, semester, category = 'Lecture Notes' } = req.body;
     if (!title || !subjectId) {
       return res.status(400).json({ error: 'Title and subject are required' });
     }
-    let fileName = 'Resource.pdf';
-    let filePath = '';
-    let fileSize = 0;
-    if (req.file) {
-      const stored = await storeUploadedFile(req.file.path, 'materials', req.file.originalname);
-      fileName = stored.fileName;
-      filePath = stored.path;
-      fileSize = req.file.size;
+    if (!req.file) {
+      return res.status(400).json({ error: 'Please upload a PDF file' });
     }
+
+    const subjectRow = db.prepare('SELECT id, semester FROM subjects WHERE id = ?').get(subjectId);
+    const resolvedSemester = semester ? Number(semester) : (subjectRow?.semester || 3);
+
+    const stored = await storeUploadedFile(req.file.path, 'materials', req.file.originalname);
+    const fileName = stored.fileName;
+    const filePath = stored.path;
+    const fileSize = req.file.size;
 
     const id = uuid();
     db.prepare(`
       INSERT INTO study_materials (id, title, description, subject_id, semester, category, file_name, file_path, file_size, uploaded_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, title.trim(), description, subjectId, Number(semester), category, fileName, filePath, fileSize, req.user.id);
+    `).run(id, title.trim(), description, subjectId, resolvedSemester, category, fileName, filePath, fileSize, req.user.id);
 
     logAudit({
       actorUserId: req.user.id,
@@ -56,11 +58,18 @@ async function createStudyMaterial(req, res) {
       action: 'STUDY_MATERIAL_UPLOADED',
       entityType: 'study_material',
       entityId: id,
-      details: `Uploaded "${title}" (${category})`,
+      details: `Uploaded "${title}" (${category}, Sem ${resolvedSemester})`,
       ipAddress: req.ip,
     });
 
-    res.status(201).json({ material: db.prepare('SELECT * FROM study_materials WHERE id = ?').get(id) });
+    const material = db.prepare(`
+      SELECT sm.*, sub.code as subject_code, sub.name as subject_name, u.full_name as uploaded_by_name
+      FROM study_materials sm
+      JOIN subjects sub ON sub.id = sm.subject_id
+      LEFT JOIN users u ON u.id = sm.uploaded_by
+      WHERE sm.id = ?
+    `).get(id);
+    res.status(201).json({ material });
   } catch (err) {
     res.status(500).json({ error: 'Upload failed', details: err.message });
   }

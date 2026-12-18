@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, UserCheck, ClipboardList, Building2,
-  Calendar, Presentation, Award, FileText, BookOpen, Home, Plus, Clock,
+  Calendar, Presentation, Award, FileText, BookOpen, Home, Plus, Clock, Globe,
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Sidebar from '../components/Sidebar';
@@ -20,6 +20,7 @@ const staffMenu = [
   { to: '/staff/marks', label: 'Midterm Marks', icon: Award },
   { to: '/staff/reports', label: 'Academic PDF Reports', icon: FileText },
   { to: '/staff/materials', label: 'Study Materials & Events', icon: BookOpen },
+  { to: '/staff/students-portal', label: "Students' Portal", icon: Globe },
   { to: '/staff/logout-timing', label: 'Student Logout Timing', icon: Clock },
 ];
 

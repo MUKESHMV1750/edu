@@ -8,7 +8,7 @@ const helmet = require('helmet');
 // Initialize database schema & seed data on boot
 require('./config/db');
 const { checkSupabaseConnection, SUPABASE_STORAGE_BUCKET } = require('./config/supabase');
-const { initSupabaseSync } = require('./config/supabaseSync');
+const { initSupabaseSync, pullFromSupabaseToSqlite, flushPendingSync } = require('./config/supabaseSync');
 const { uploadsRoot } = require('./middleware/uploadMiddleware');
 
 const authRoutes = require('./routes/authRoutes');
@@ -70,6 +70,57 @@ app.use(cors({ origin: checkCorsOrigin, credentials: true }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
+if (isServerless) {
+  let serverlessInitPromise = null;
+  let lastPullAt = 0;
+  const PULL_TTL_MS = 3000;
+
+  const ensureReady = async (req) => {
+    if (!serverlessInitPromise) {
+      serverlessInitPromise = initSupabaseSync().catch((err) => {
+        serverlessInitPromise = null;
+        throw err;
+      });
+      await serverlessInitPromise;
+      lastPullAt = Date.now();
+      return;
+    }
+    await serverlessInitPromise;
+    if (req.method === 'GET' && Date.now() - lastPullAt > PULL_TTL_MS) {
+      lastPullAt = Date.now();
+      await flushPendingSync().catch(() => {});
+      await pullFromSupabaseToSqlite().catch(() => {});
+    }
+  };
+
+  app.use(async (req, res, next) => {
+    try {
+      await ensureReady(req);
+    } catch (err) {
+      console.error('[Vercel Serverless Init Error]', err);
+      return res.status(500).json({ error: 'Database initialization failed', details: err.message });
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      const origEnd = res.end.bind(res);
+      let flushed = false;
+      res.end = (...args) => {
+        if (flushed) return origEnd(...args);
+        flushed = true;
+        Promise.race([
+          flushPendingSync(),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ])
+          .catch((err) => console.warn('[Supabase Sync] Flush warning:', err.message))
+          .finally(() => origEnd(...args));
+        return res;
+      };
+    }
+
+    return next();
+  });
+}
+
 // Static file downloads for uploaded assignments, materials, presentations
 app.use('/uploads', express.static(uploadsRoot));
 
@@ -123,4 +174,8 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, server, io };
+app.app = app;
+app.server = server;
+app.io = io;
+
+module.exports = app;

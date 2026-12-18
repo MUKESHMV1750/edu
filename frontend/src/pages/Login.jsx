@@ -29,7 +29,18 @@ export default function Login() {
       const user = await login({ identifier, password, role });
       navigate(`/${user.role}`);
     } catch (err) {
-      setError(err.response?.data?.error || 'Login failed. Please verify your credentials.');
+      const serverError = err.response?.data?.error;
+      if (serverError) {
+        setError(serverError);
+      } else if (err.code === 'ERR_NETWORK' || !err.response) {
+        setError(
+          err.message && !err.message.includes('Network Error')
+            ? err.message
+            : 'Cannot connect to the backend API. Ensure the backend server is running and VITE_API_URL is configured.'
+        );
+      } else {
+        setError(`Login failed (HTTP ${err.response.status}). Please verify your credentials.`);
+      }
     } finally {
       setLoading(false);
     }

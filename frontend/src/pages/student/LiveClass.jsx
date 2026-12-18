@@ -170,8 +170,13 @@ export default function StudentLiveClass() {
   };
 
   useEffect(() => {
-    const apiBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
-    const isVercelBackend = apiBase.includes('.vercel.app');
+    const apiBase = (import.meta.env.VITE_API_URL || '')
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\/api(?:\/health)?$/i, '');
+    const isVercelBackend =
+      apiBase.includes('.vercel.app') ||
+      (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app'));
     const socket = isVercelBackend
       ? null
       : io(apiBase || undefined, { transports: ['websocket', 'polling'], reconnectionAttempts: 3 });

@@ -56,29 +56,49 @@ if (isServerless) {
 }
 app.set('io', io);
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 const allowedOrigins = (process.env.FRONTEND_URL || '')
   .split(',')
   .map((s) => s.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
-const checkCorsOrigin = (origin, callback) => {
-  if (!origin) return callback(null, true);
+const isAllowedOrigin = (origin) => {
+  if (!origin) return true;
   const normalizedOrigin = origin.replace(/\/+$/, '');
-  if (
+  return (
     allowedOrigins.length === 0 ||
     allowedOrigins.includes('*') ||
     allowedOrigins.includes(normalizedOrigin) ||
     normalizedOrigin.endsWith('.vercel.app') ||
     /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin)
-  ) {
-    return callback(null, true);
-  }
-  return callback(null, false);
+  );
 };
 
-app.use(cors({ origin: checkCorsOrigin, credentials: true }));
-app.options('*', cors({ origin: checkCorsOrigin, credentials: true }));
+// Always apply CORS headers & respond immediately to preflight OPTIONS before helmet/serverless init
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  } else if (!origin) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  return next();
+});
+
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(
+  cors({
+    origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 

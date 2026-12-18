@@ -247,13 +247,15 @@ function normalizeValueForSqlite(val, colName, meta) {
   return val;
 }
 
-async function pullFromSupabaseToSqlite() {
+async function pullFromSupabaseToSqlite(options = {}) {
+  const { signal } = options;
   if (!supabase || process.env.DB_MODE !== 'supabase') {
     return { pulled: false, tables: 0 };
   }
 
   // Check if remote Supabase already has user records; if empty, preserve local seed to upload
   const { data: remoteUsers, error: userErr } = await supabase.from('users').select('id').limit(1);
+  if (signal?.aborted) return { pulled: false, tables: 0, aborted: true };
   if (userErr || !Array.isArray(remoteUsers) || remoteUsers.length === 0) {
     return { pulled: false, tables: 0 };
   }
@@ -274,6 +276,8 @@ async function pullFromSupabaseToSqlite() {
       }
     })
   );
+
+  if (signal?.aborted) return { pulled: false, tables: 0, aborted: true };
 
   let hydratedTables = 0;
   db.exec('PRAGMA foreign_keys = OFF;');
@@ -348,10 +352,18 @@ async function initSupabaseSync() {
 
   const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
   if (isServerless) {
-    const pullRes = await Promise.race([
-      pullFromSupabaseToSqlite(),
-      new Promise((resolve) => setTimeout(() => resolve({ pulled: false, timedOut: true }), 4500)),
-    ]);
+    const controller = new AbortController();
+    const pullPromise = pullFromSupabaseToSqlite({ signal: controller.signal }).catch(() => ({
+      pulled: false,
+      tables: 0,
+    }));
+    const timeoutPromise = new Promise((resolve) =>
+      setTimeout(() => {
+        controller.abort();
+        resolve({ pulled: false, timedOut: true });
+      }, 4500)
+    );
+    const pullRes = await Promise.race([pullPromise, timeoutPromise]);
     installMutationSyncHook();
     if (pullRes.pulled) {
       console.log(`[Supabase Sync] Hydrated ${pullRes.tables}/${SYNC_TABLES.length} tables from Supabase into /tmp SQLite`);

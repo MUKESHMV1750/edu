@@ -139,12 +139,16 @@ if (isServerless) {
       res.end = (...args) => {
         if (flushed) return origEnd(...args);
         flushed = true;
-        Promise.race([
-          flushPendingSync(),
-          new Promise((resolve) => setTimeout(resolve, 2500)),
-        ])
+        let timer;
+        const timeoutPromise = new Promise((resolve) => {
+          timer = setTimeout(resolve, 2500);
+        });
+        Promise.race([flushPendingSync(), timeoutPromise])
           .catch((err) => console.warn('[Supabase Sync] Flush warning:', err.message))
-          .finally(() => origEnd(...args));
+          .finally(() => {
+            if (timer) clearTimeout(timer);
+            origEnd(...args);
+          });
         return res;
       };
     }

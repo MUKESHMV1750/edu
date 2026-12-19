@@ -18,16 +18,23 @@ export default function DepartmentManagement() {
   const [notice, setNotice] = useState(null);
 
   const loadAll = async () => {
-    const [dRes, semRes, subRes, stRes] = await Promise.all([
-      api.get('/department/departments'),
-      api.get('/department/semesters'),
-      api.get('/department/subjects'),
-      api.get('/people/staff'),
-    ]);
-    setDepartments(dRes.data.departments || []);
-    setSemesters(semRes.data.semesters || []);
-    setSubjects(subRes.data.subjects || []);
-    setStaffList(stRes.data.staff || []);
+    try {
+      const [dRes, semRes, subRes, stRes] = await Promise.all([
+        api.get('/department/departments'),
+        api.get('/department/semesters'),
+        api.get('/department/subjects'),
+        api.get('/people/staff'),
+      ]);
+      setDepartments(dRes.data.departments || []);
+      setSemesters(semRes.data.semesters || []);
+      setSubjects(subRes.data.subjects || []);
+      setStaffList(stRes.data.staff || []);
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err.response?.data?.error || 'Failed to load department, semester, and subject data.',
+      });
+    }
   };
 
   useEffect(() => {

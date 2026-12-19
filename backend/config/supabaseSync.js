@@ -247,74 +247,94 @@ function normalizeValueForSqlite(val, colName, meta) {
   return val;
 }
 
+let activePullPromise = null;
+
 async function pullFromSupabaseToSqlite(options = {}) {
   const { signal } = options;
   if (!supabase || process.env.DB_MODE !== 'supabase') {
     return { pulled: false, tables: 0 };
   }
 
-  // Check if remote Supabase already has user records; if empty, preserve local seed to upload
-  const { data: remoteUsers, error: userErr } = await supabase.from('users').select('id').limit(1);
-  if (signal?.aborted) return { pulled: false, tables: 0, aborted: true };
-  if (userErr || !Array.isArray(remoteUsers) || remoteUsers.length === 0) {
-    return { pulled: false, tables: 0 };
+  if (activePullPromise) {
+    return activePullPromise;
   }
 
-  const fetched = await Promise.all(
-    SYNC_TABLES.map(async (meta) => {
-      try {
-        const { data, error } = await supabase.from(meta.name).select('*');
-        if (error) {
-          if (error.code === 'PGRST205' || /Could not find the table/i.test(error.message || '')) {
-            missingTables.add(meta.name);
+  activePullPromise = (async () => {
+    const fetched = await Promise.all(
+      SYNC_TABLES.map(async (meta) => {
+        try {
+          const { data, error } = await supabase.from(meta.name).select('*');
+          if (error) {
+            if (error.code === 'PGRST205' || /Could not find the table/i.test(error.message || '')) {
+              missingTables.add(meta.name);
+            }
+            return { meta, rows: null, error };
           }
-          return { meta, rows: null, error };
+          return { meta, rows: Array.isArray(data) ? data : [], error: null };
+        } catch (err) {
+          return { meta, rows: null, error: err };
         }
-        return { meta, rows: Array.isArray(data) ? data : [], error: null };
-      } catch (err) {
-        return { meta, rows: null, error: err };
-      }
-    })
-  );
+      })
+    );
 
-  if (signal?.aborted) return { pulled: false, tables: 0, aborted: true };
+    if (signal?.aborted) return { pulled: false, tables: 0, aborted: true };
 
-  let hydratedTables = 0;
-  db.exec('PRAGMA foreign_keys = OFF;');
-  try {
-    for (const { meta, rows } of fetched) {
-      if (!rows) continue;
-      let sqliteCols = [];
-      try {
-        sqliteCols = db.prepare(`PRAGMA table_info(${meta.name})`).all().map((c) => c.name);
-      } catch {
-        continue;
-      }
-      if (sqliteCols.length === 0) continue;
-
-      db.prepare(`DELETE FROM ${meta.name}`).run();
-      if (rows.length > 0) {
-        const activeCols = sqliteCols.filter((c) =>
-          rows.some((r) => Object.prototype.hasOwnProperty.call(r, c) && r[c] !== undefined)
-        );
-        if (activeCols.length > 0) {
-          const placeholders = activeCols.map(() => '?').join(', ');
-          const insertStmt = db.prepare(
-            `INSERT OR REPLACE INTO ${meta.name} (${activeCols.join(', ')}) VALUES (${placeholders})`
-          );
-          for (const row of rows) {
-            const values = activeCols.map((c) => normalizeValueForSqlite(row[c], c, meta));
-            insertStmt.run(...values);
-          }
-        }
-      }
-      hydratedTables++;
+    // Check if remote Supabase already has user records; if empty or errored, preserve local seed to upload
+    const usersFetch = fetched.find((item) => item.meta.name === 'users');
+    if (!usersFetch || usersFetch.error || !Array.isArray(usersFetch.rows) || usersFetch.rows.length === 0) {
+      return { pulled: false, tables: 0 };
     }
-  } finally {
-    db.exec('PRAGMA foreign_keys = ON;');
-  }
 
-  return { pulled: true, tables: hydratedTables };
+    let hydratedTables = 0;
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      for (const { meta, rows } of fetched) {
+        if (!rows) continue;
+        let sqliteCols = [];
+        try {
+          sqliteCols = db.prepare(`PRAGMA table_info(${meta.name})`).all().map((c) => c.name);
+        } catch {
+          continue;
+        }
+        if (sqliteCols.length === 0) continue;
+
+        db.prepare(`DELETE FROM ${meta.name}`).run();
+        if (rows.length > 0) {
+          const activeCols = sqliteCols.filter((c) =>
+            rows.some((r) => Object.prototype.hasOwnProperty.call(r, c) && r[c] !== undefined)
+          );
+          if (activeCols.length > 0) {
+            const placeholders = activeCols.map(() => '?').join(', ');
+            const insertStmt = db.prepare(
+              `INSERT OR REPLACE INTO ${meta.name} (${activeCols.join(', ')}) VALUES (${placeholders})`
+            );
+            for (const row of rows) {
+              const values = activeCols.map((c) => normalizeValueForSqlite(row[c], c, meta));
+              insertStmt.run(...values);
+            }
+          }
+        }
+        hydratedTables++;
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    return { pulled: true, tables: hydratedTables };
+  })().finally(() => {
+    activePullPromise = null;
+  });
+
+  return activePullPromise;
 }
 
 async function syncAllToSupabase() {
@@ -361,7 +381,7 @@ async function initSupabaseSync() {
       setTimeout(() => {
         controller.abort();
         resolve({ pulled: false, timedOut: true });
-      }, 4500)
+      }, 12000)
     );
     const pullRes = await Promise.race([pullPromise, timeoutPromise]);
     installMutationSyncHook();

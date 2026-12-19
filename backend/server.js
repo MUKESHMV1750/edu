@@ -115,8 +115,9 @@ app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 if (isServerless) {
   let serverlessInitPromise = null;
+  let refreshPullPromise = null;
   let lastPullAt = 0;
-  const PULL_TTL_MS = 1500;
+  const PULL_TTL_MS = 5000;
 
   const ensureReady = async (req) => {
     if (!serverlessInitPromise) {
@@ -129,10 +130,21 @@ if (isServerless) {
       return;
     }
     await serverlessInitPromise;
-    if (req.method === 'GET' && Date.now() - lastPullAt > PULL_TTL_MS) {
-      lastPullAt = Date.now();
-      await flushPendingSync().catch(() => {});
-      await pullFromSupabaseToSqlite().catch(() => {});
+    if (req.method === 'GET' && req.path !== '/' && req.path !== '/api/health') {
+      if (refreshPullPromise) {
+        await refreshPullPromise;
+      } else if (Date.now() - lastPullAt > PULL_TTL_MS) {
+        refreshPullPromise = (async () => {
+          try {
+            await flushPendingSync().catch(() => {});
+            await pullFromSupabaseToSqlite().catch(() => {});
+            lastPullAt = Date.now();
+          } finally {
+            refreshPullPromise = null;
+          }
+        })();
+        await refreshPullPromise;
+      }
     }
   };
 
@@ -155,6 +167,9 @@ if (isServerless) {
           timer = setTimeout(resolve, 2500);
         });
         Promise.race([flushPendingSync(), timeoutPromise])
+          .then(() => {
+            lastPullAt = Date.now();
+          })
           .catch((err) => console.warn('[Supabase Sync] Flush warning:', err.message))
           .finally(() => {
             if (timer) clearTimeout(timer);

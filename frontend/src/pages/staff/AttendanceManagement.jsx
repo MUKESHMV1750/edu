@@ -60,37 +60,51 @@ export default function AttendanceManagement() {
   });
 
   const loadSetup = async () => {
-    const [subRes, clsRes] = await Promise.all([
-      api.get('/department/subjects'),
-      api.get('/bookings/classrooms'),
-    ]);
-    const subs = subRes.data.subjects || [];
-    const rooms = clsRes.data.classrooms || [];
-    setSubjects(subs);
-    setClassrooms(rooms);
-    setForm((f) => ({
-      ...f,
-      subjectId: f.subjectId || subs[0]?.id || '',
-    }));
+    try {
+      const [subRes, clsRes] = await Promise.all([
+        api.get('/department/subjects'),
+        api.get('/bookings/classrooms'),
+      ]);
+      const subs = subRes.data.subjects || [];
+      const rooms = clsRes.data.classrooms || [];
+      setSubjects(subs);
+      setClassrooms(rooms);
+      setForm((f) => ({
+        ...f,
+        subjectId: f.subjectId || subs[0]?.id || '',
+      }));
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err.response?.data?.error || 'Failed to load subjects and classrooms.',
+      });
+    }
   };
 
   const loadData = async () => {
-    const [sess, dash, corr] = await Promise.all([
-      getAttendanceSessions(),
-      getAttendanceDashboard(filters),
-      getAttendanceCorrections(),
-    ]);
-    const list = sess || [];
-    setSessions(list);
-    setDashboard(dash);
-    setCorrections(corr || []);
+    try {
+      const [sess, dash, corr] = await Promise.all([
+        getAttendanceSessions(),
+        getAttendanceDashboard(filters),
+        getAttendanceCorrections(),
+      ]);
+      const list = sess || [];
+      setSessions(list);
+      setDashboard(dash);
+      setCorrections(corr || []);
 
-    setSelectedSession((prev) => {
-      if (prev) {
-        return list.find((item) => item.id === prev.id) || prev;
-      }
-      return null;
-    });
+      setSelectedSession((prev) => {
+        if (prev) {
+          return list.find((item) => item.id === prev.id) || prev;
+        }
+        return null;
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err.response?.data?.error || 'Failed to load attendance data.',
+      });
+    }
   };
 
   useEffect(() => {

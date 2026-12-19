@@ -87,7 +87,7 @@ async function syncSingleTable(tableName, options = {}) {
   let rows = [];
   try {
     rows = incremental && tableName === 'audit_logs'
-      ? db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 20').all()
+      ? db.prepare('SELECT * FROM audit_logs ORDER BY datetime(created_at) DESC LIMIT 20').all()
       : db.prepare(`SELECT * FROM ${tableName}`).all();
   } catch {
     return { skipped: true };
@@ -123,6 +123,7 @@ async function syncSingleTable(tableName, options = {}) {
         continue;
       }
 
+      console.error(`[Supabase Sync Error] ${tableName}:`, error.message);
       return { error: error.message };
     }
   }
@@ -424,10 +425,125 @@ async function initSupabaseSync() {
   return report;
 }
 
+async function upsertRowsNow(tableName, rows) {
+  if (!supabase || process.env.DB_MODE !== 'supabase' || !Array.isArray(rows) || rows.length === 0) {
+    return { skipped: true };
+  }
+  const meta = TABLE_MAP[tableName];
+  if (!meta) return { skipped: true };
+
+  let payload = rows.map((r) => normalizeRowForPostgres(r, meta));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { error } = await supabase.from(tableName).upsert(payload, { onConflict: meta.conflict });
+    if (!error) {
+      pendingTables.delete(tableName);
+      return { ok: true, count: rows.length };
+    }
+    const missingCol = extractMissingColumn(error.message);
+    if (missingCol) {
+      if (!unsupportedColumnsByTable.has(tableName)) {
+        unsupportedColumnsByTable.set(tableName, new Set());
+      }
+      unsupportedColumnsByTable.get(tableName).add(missingCol);
+      payload = rows.map((r) => normalizeRowForPostgres(r, meta));
+      continue;
+    }
+    console.error(`[Supabase Direct Upsert Error] ${tableName}:`, error.message);
+    return { error: error.message };
+  }
+  return { error: 'Failed to upsert row to Supabase' };
+}
+
+async function deleteRowNow(tableName, column, value) {
+  if (!supabase || process.env.DB_MODE !== 'supabase') return { skipped: true };
+  const { error } = await supabase.from(tableName).delete().eq(column, value);
+  if (error) {
+    console.error(`[Supabase Direct Delete Error] ${tableName}:`, error.message);
+    return { error: error.message };
+  }
+  pendingTables.delete(tableName);
+  pendingDeletes.delete(tableName);
+  return { ok: true };
+}
+
+function hydrateRowsIntoSqlite(tableName, rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  const meta = TABLE_MAP[tableName];
+  if (!meta) return 0;
+  const sqliteCols = db.prepare(`PRAGMA table_info(${tableName})`).all().map((c) => c.name);
+  const activeCols = sqliteCols.filter((c) =>
+    rows.some((r) => Object.prototype.hasOwnProperty.call(r, c) && r[c] !== undefined)
+  );
+  if (activeCols.length === 0) return 0;
+
+  const placeholders = activeCols.map(() => '?').join(', ');
+  const insertStmt = db.prepare(
+    `INSERT OR REPLACE INTO ${tableName} (${activeCols.join(', ')}) VALUES (${placeholders})`
+  );
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const row of rows) {
+      insertStmt.run(...activeCols.map((c) => normalizeValueForSqlite(row[c], c, meta)));
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+  return rows.length;
+}
+
+async function pullAttendanceSessionFromSupabase({ id, pinCode, qrToken, semester, section } = {}) {
+  if (!supabase || process.env.DB_MODE !== 'supabase') return null;
+
+  let query = supabase.from('attendance_sessions').select('*');
+  if (id) {
+    query = query.eq('id', id);
+  } else if (pinCode) {
+    query = query.eq('pin_code', String(pinCode).trim()).eq('status', 'active');
+    if (semester) query = query.eq('semester', Number(semester));
+    if (section) query = query.ilike('section', String(section).trim());
+    query = query.order('started_at', { ascending: false }).limit(1);
+  } else if (qrToken) {
+    query = query.ilike('qr_token', String(qrToken).trim()).eq('status', 'active');
+    if (semester) query = query.eq('semester', Number(semester));
+    if (section) query = query.ilike('section', String(section).trim());
+    query = query.order('started_at', { ascending: false }).limit(1);
+  } else {
+    return null;
+  }
+
+  const { data: sessions, error } = await query;
+  if (error || !Array.isArray(sessions) || sessions.length === 0) {
+    return null;
+  }
+
+  hydrateRowsIntoSqlite('attendance_sessions', sessions);
+
+  const sessionIds = sessions.map((s) => s.id).filter(Boolean);
+  if (sessionIds.length > 0) {
+    const { data: records } = await supabase
+      .from('attendance_records')
+      .select('*')
+      .in('session_id', sessionIds);
+    if (Array.isArray(records) && records.length > 0) {
+      hydrateRowsIntoSqlite('attendance_records', records);
+    }
+  }
+
+  return sessions[0];
+}
+
 module.exports = {
   initSupabaseSync,
   pullFromSupabaseToSqlite,
   flushPendingSync,
   syncAllToSupabase,
   syncSingleTable,
+  upsertRowsNow,
+  deleteRowNow,
+  pullAttendanceSessionFromSupabase,
 };

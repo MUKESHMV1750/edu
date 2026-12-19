@@ -132,26 +132,26 @@ if (isServerless) {
       return;
     }
     await serverlessInitPromise;
+    if (refreshPullPromise) {
+      await refreshPullPromise;
+    }
     if (
       req.method === 'GET' &&
       req.path !== '/' &&
       req.path !== '/api/health' &&
-      !req.path.startsWith('/uploads/')
+      !req.path.startsWith('/uploads/') &&
+      Date.now() - lastPullAt > PULL_TTL_MS
     ) {
-      if (refreshPullPromise) {
-        await refreshPullPromise;
-      } else if (Date.now() - lastPullAt > PULL_TTL_MS) {
-        refreshPullPromise = (async () => {
-          try {
-            await flushPendingSync().catch(() => {});
-            await pullFromSupabaseToSqlite().catch(() => {});
-            lastPullAt = Date.now();
-          } finally {
-            refreshPullPromise = null;
-          }
-        })();
-        await refreshPullPromise;
-      }
+      refreshPullPromise = (async () => {
+        try {
+          await flushPendingSync().catch(() => {});
+          await pullFromSupabaseToSqlite().catch(() => {});
+          lastPullAt = Date.now();
+        } finally {
+          refreshPullPromise = null;
+        }
+      })();
+      await refreshPullPromise;
     }
   };
 

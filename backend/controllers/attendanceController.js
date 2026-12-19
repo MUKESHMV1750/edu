@@ -2,16 +2,27 @@ const crypto = require('crypto');
 const fs = require('fs');
 const QRCode = require('qrcode');
 const { db, uuid } = require('../config/db');
-const { pullFromSupabaseToSqlite } = require('../config/supabaseSync');
+const {
+  pullFromSupabaseToSqlite,
+  upsertRowsNow,
+  deleteRowNow,
+  pullAttendanceSessionFromSupabase,
+} = require('../config/supabaseSync');
 const { validateGeofence } = require('../utils/geoUtils');
 const { logAudit } = require('../utils/auditLogger');
 const { parseExcelBufferOrFile, buildExcelBuffer, normalizeHeaderKey } = require('../utils/excelUtils');
 
-async function findWithServerlessSync(findFn) {
+async function findWithServerlessSync(findFn, lookupOpts = null) {
   let result = findFn();
-  if (!result && (process.env.VERCEL || process.env.VERCEL_ENV)) {
-    await pullFromSupabaseToSqlite().catch(() => {});
-    result = findFn();
+  if (!result && (process.env.VERCEL || process.env.VERCEL_ENV || process.env.DB_MODE === 'supabase')) {
+    if (lookupOpts) {
+      await pullAttendanceSessionFromSupabase(lookupOpts).catch(() => {});
+      result = findFn();
+    }
+    if (!result) {
+      await pullFromSupabaseToSqlite().catch(() => {});
+      result = findFn();
+    }
   }
   return result;
 }
@@ -94,6 +105,13 @@ async function createAttendanceSession(req, res) {
       sessionDate, Number(periodNumber), pinCode, pinExpiresAt, qrToken, requireQr ? 1 : 0,
       lat, lng, radius
     );
+
+    const rawSession = db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id);
+    const syncRes = await upsertRowsNow('attendance_sessions', [rawSession]);
+    if (syncRes?.error) {
+      db.prepare('DELETE FROM attendance_sessions WHERE id = ?').run(id);
+      return res.status(502).json({ error: `Could not persist attendance session to cloud database: ${syncRes.error}` });
+    }
 
     logAudit({
       actorUserId: req.user.id,
@@ -181,7 +199,12 @@ async function lookupSessionByPin(req, res) {
           LIMIT 1
         `).get(qr, req.user.profile.semester, req.user.profile.section));
 
-    const session = await findWithServerlessSync(findSession);
+    const session = await findWithServerlessSync(findSession, {
+      pinCode: pin || undefined,
+      qrToken: qr || undefined,
+      semester: req.user.profile.semester,
+      section: req.user.profile.section,
+    });
 
     if (!session) {
       return res.status(404).json({
@@ -274,8 +297,9 @@ async function listAttendanceSessions(req, res) {
 async function closeAttendanceSession(req, res) {
   try {
     const { id } = req.params;
-    const session = await findWithServerlessSync(() =>
-      db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id)
+    const session = await findWithServerlessSync(
+      () => db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id),
+      { id }
     );
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
@@ -289,6 +313,11 @@ async function closeAttendanceSession(req, res) {
       VALUES (?, ?, ?, 'Not Present', 0, 0, 0)
     `);
     students.forEach((stu) => insertAbsent.run(uuid(), id, stu.id));
+
+    const updatedSession = db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id);
+    const updatedRecords = db.prepare('SELECT * FROM attendance_records WHERE session_id = ?').all(id);
+    await upsertRowsNow('attendance_sessions', [updatedSession]);
+    await upsertRowsNow('attendance_records', updatedRecords);
 
     logAudit({
       actorUserId: req.user.id,
@@ -310,8 +339,9 @@ async function closeAttendanceSession(req, res) {
 async function deleteAttendanceSession(req, res) {
   try {
     const { id } = req.params;
-    const session = await findWithServerlessSync(() =>
-      db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id)
+    const session = await findWithServerlessSync(
+      () => db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id),
+      { id }
     );
     if (!session) {
       return res.status(404).json({ error: 'Session not found' });
@@ -319,6 +349,7 @@ async function deleteAttendanceSession(req, res) {
 
     db.prepare('DELETE FROM attendance_records WHERE session_id = ?').run(id);
     db.prepare('DELETE FROM attendance_sessions WHERE id = ?').run(id);
+    await deleteRowNow('attendance_sessions', 'id', id);
 
     logAudit({
       actorUserId: req.user.id,
@@ -347,8 +378,9 @@ async function markAttendance(req, res) {
       sessionId, latitude, longitude, pinCode, qrToken = '',
     } = req.body;
 
-    const session = await findWithServerlessSync(() =>
-      db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(sessionId)
+    const session = await findWithServerlessSync(
+      () => db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(sessionId),
+      { id: sessionId }
     );
     if (!session) return res.status(404).json({ error: 'Attendance session not found' });
     if (session.status !== 'active') {
@@ -387,6 +419,9 @@ async function markAttendance(req, res) {
           status = 'Not Present', location_verified = 0, distance_meters = excluded.distance_meters,
           student_lat = excluded.student_lat, student_lng = excluded.student_lng, marked_at = datetime('now')
       `).run(uuid(), session.id, student.id, geoCheck.distanceMeters, parsedLat, parsedLng);
+
+      const savedReject = db.prepare('SELECT * FROM attendance_records WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
+      await upsertRowsNow('attendance_records', savedReject ? [savedReject] : []);
 
       return res.status(403).json({
         status: 'Not Present',
@@ -431,6 +466,9 @@ async function markAttendance(req, res) {
       uuid(), session.id, student.id, geoCheck.distanceMeters,
       Number(latitude), Number(longitude), qrVerified ? 1 : 0
     );
+
+    const savedPresent = db.prepare('SELECT * FROM attendance_records WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
+    await upsertRowsNow('attendance_records', savedPresent ? [savedPresent] : []);
 
     logAudit({
       actorUserId: req.user.id,
@@ -627,7 +665,7 @@ async function getSessionRecords(req, res) {
       FROM attendance_sessions ats
       JOIN subjects sub ON sub.id = ats.subject_id
       WHERE ats.id = ?
-    `).get(sessionId));
+    `).get(sessionId), { id: sessionId });
 
     if (!session) return res.status(404).json({ error: 'Session not found' });
 

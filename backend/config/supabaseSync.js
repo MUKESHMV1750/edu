@@ -76,7 +76,8 @@ function extractMissingColumn(errMessage = '') {
   return m ? m[1] : null;
 }
 
-async function syncSingleTable(tableName) {
+async function syncSingleTable(tableName, options = {}) {
+  const { reconcileDeletes = true, incremental = false } = options;
   if (!supabase || process.env.DB_MODE !== 'supabase') return { synced: 0 };
   if (missingTables.has(tableName)) return { skipped: true };
 
@@ -85,7 +86,9 @@ async function syncSingleTable(tableName) {
 
   let rows = [];
   try {
-    rows = db.prepare(`SELECT * FROM ${tableName}`).all();
+    rows = incremental && tableName === 'audit_logs'
+      ? db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 20').all()
+      : db.prepare(`SELECT * FROM ${tableName}`).all();
   } catch {
     return { skipped: true };
   }
@@ -124,8 +127,8 @@ async function syncSingleTable(tableName) {
     }
   }
 
-  // Reconcile deletions (for single primary-key tables)
-  if (!meta.conflict.includes(',')) {
+  // Reconcile deletions only when a DELETE ran (or during full sync), never on append-only audit_logs
+  if (reconcileDeletes && !meta.conflict.includes(',') && tableName !== 'audit_logs') {
     const pk = meta.conflict;
     const localKeys = new Set(rows.map((r) => String(r[pk])));
     const { data: remoteRows } = await supabase.from(tableName).select(pk);
@@ -141,6 +144,7 @@ async function syncSingleTable(tableName) {
 }
 
 const pendingTables = new Set();
+const pendingDeletes = new Set();
 let flushTimer = null;
 let flushing = false;
 let activeFlushPromise = null;
@@ -153,11 +157,16 @@ async function flushQueuedTables() {
     try {
       while (pendingTables.size > 0) {
         const snapshot = [...pendingTables];
+        const deleteSnapshot = new Set(pendingDeletes);
         pendingTables.clear();
+        pendingDeletes.clear();
         // Preserve dependency order
         for (const meta of SYNC_TABLES) {
           if (snapshot.includes(meta.name)) {
-            await syncSingleTable(meta.name);
+            await syncSingleTable(meta.name, {
+              reconcileDeletes: deleteSnapshot.has(meta.name),
+              incremental: true,
+            });
           }
         }
       }
@@ -190,19 +199,28 @@ async function flushPendingSync() {
 function detectMutatedTables(sql) {
   const cleaned = String(sql || '').trim();
   const matches = new Set();
-  const patterns = [
+  const deletedMatches = new Set();
+  const upsertPatterns = [
     /\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi,
     /\bUPDATE\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+SET\b/gi,
-    /\bDELETE\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi,
   ];
-  for (const re of patterns) {
+  for (const re of upsertPatterns) {
     let m;
     while ((m = re.exec(cleaned)) !== null) {
       const tbl = m[1];
       if (TABLE_MAP[tbl]) matches.add(tbl);
     }
   }
-  return [...matches];
+  const deleteRe = /\bDELETE\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi;
+  let dm;
+  while ((dm = deleteRe.exec(cleaned)) !== null) {
+    const tbl = dm[1];
+    if (TABLE_MAP[tbl]) {
+      matches.add(tbl);
+      deletedMatches.add(tbl);
+    }
+  }
+  return { tables: [...matches], deletedTables: [...deletedMatches] };
 }
 
 let hookInstalled = false;
@@ -214,12 +232,13 @@ function installMutationSyncHook() {
   const originalPrepare = db.prepare.bind(db);
   db.prepare = function patchedPrepare(sql) {
     const stmt = originalPrepare(sql);
-    const mutatedTables = detectMutatedTables(sql);
+    const { tables: mutatedTables, deletedTables } = detectMutatedTables(sql);
     if (mutatedTables.length > 0 && typeof stmt.run === 'function') {
       const originalRun = stmt.run.bind(stmt);
       stmt.run = function patchedRun(...args) {
         const result = originalRun(...args);
         mutatedTables.forEach((t) => pendingTables.add(t));
+        deletedTables.forEach((t) => pendingDeletes.add(t));
         scheduleFlush();
         return result;
       };

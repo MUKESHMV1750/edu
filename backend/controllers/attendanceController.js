@@ -2,9 +2,19 @@ const crypto = require('crypto');
 const fs = require('fs');
 const QRCode = require('qrcode');
 const { db, uuid } = require('../config/db');
+const { pullFromSupabaseToSqlite } = require('../config/supabaseSync');
 const { validateGeofence } = require('../utils/geoUtils');
 const { logAudit } = require('../utils/auditLogger');
 const { parseExcelBufferOrFile, buildExcelBuffer, normalizeHeaderKey } = require('../utils/excelUtils');
+
+async function findWithServerlessSync(findFn) {
+  let result = findFn();
+  if (!result && (process.env.VERCEL || process.env.VERCEL_ENV)) {
+    await pullFromSupabaseToSqlite().catch(() => {});
+    result = findFn();
+  }
+  return result;
+}
 
 function formatHallLabel(session) {
   const custom = String(session.custom_room_name || '').trim();
@@ -130,69 +140,75 @@ function resolveSessionTimeLabel(session) {
   return startedTime ? `Period ${session.period_number} (${startedTime})` : `Period ${session.period_number}`;
 }
 
-function lookupSessionByPin(req, res) {
-  if (req.user.role !== 'student' || !req.user.profile) {
-    return res.status(403).json({ error: 'Student profile required' });
-  }
-  const pin = String(req.query.pin || '').trim();
-  const qr = String(req.query.qr || '').trim();
-  if (!pin && !qr) {
-    return res.status(400).json({ error: 'PIN or QR token is required' });
-  }
+async function lookupSessionByPin(req, res) {
+  try {
+    if (req.user.role !== 'student' || !req.user.profile) {
+      return res.status(403).json({ error: 'Student profile required' });
+    }
+    const pin = String(req.query.pin || '').trim();
+    const qr = String(req.query.qr || '').trim();
+    if (!pin && !qr) {
+      return res.status(400).json({ error: 'PIN or QR token is required' });
+    }
 
-  const session = pin
-    ? db.prepare(`
-        SELECT ats.*, sub.code as subject_code, sub.name as subject_name,
-               COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.room_code) as room_code,
-               COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.name) as classroom_name,
-               st.name as staff_name
-        FROM attendance_sessions ats
-        JOIN subjects sub ON sub.id = ats.subject_id
-        JOIN classrooms cls ON cls.id = ats.classroom_id
-        JOIN staff st ON st.id = ats.staff_id
-        WHERE ats.pin_code = ? AND ats.status = 'active'
-          AND ats.semester = ? AND UPPER(ats.section) = UPPER(?)
-        ORDER BY ats.started_at DESC
-        LIMIT 1
-      `).get(pin, req.user.profile.semester, req.user.profile.section)
-    : db.prepare(`
-        SELECT ats.*, sub.code as subject_code, sub.name as subject_name,
-               COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.room_code) as room_code,
-               COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.name) as classroom_name,
-               st.name as staff_name
-        FROM attendance_sessions ats
-        JOIN subjects sub ON sub.id = ats.subject_id
-        JOIN classrooms cls ON cls.id = ats.classroom_id
-        JOIN staff st ON st.id = ats.staff_id
-        WHERE UPPER(ats.qr_token) = UPPER(?) AND ats.status = 'active'
-          AND ats.semester = ? AND UPPER(ats.section) = UPPER(?)
-        ORDER BY ats.started_at DESC
-        LIMIT 1
-      `).get(qr, req.user.profile.semester, req.user.profile.section);
+    const findSession = () => (pin
+      ? db.prepare(`
+          SELECT ats.*, sub.code as subject_code, sub.name as subject_name,
+                 COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.room_code) as room_code,
+                 COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.name) as classroom_name,
+                 st.name as staff_name
+          FROM attendance_sessions ats
+          JOIN subjects sub ON sub.id = ats.subject_id
+          JOIN classrooms cls ON cls.id = ats.classroom_id
+          JOIN staff st ON st.id = ats.staff_id
+          WHERE ats.pin_code = ? AND ats.status = 'active'
+            AND ats.semester = ? AND UPPER(ats.section) = UPPER(?)
+          ORDER BY ats.started_at DESC
+          LIMIT 1
+        `).get(pin, req.user.profile.semester, req.user.profile.section)
+      : db.prepare(`
+          SELECT ats.*, sub.code as subject_code, sub.name as subject_name,
+                 COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.room_code) as room_code,
+                 COALESCE(NULLIF(TRIM(ats.custom_room_name), ''), cls.name) as classroom_name,
+                 st.name as staff_name
+          FROM attendance_sessions ats
+          JOIN subjects sub ON sub.id = ats.subject_id
+          JOIN classrooms cls ON cls.id = ats.classroom_id
+          JOIN staff st ON st.id = ats.staff_id
+          WHERE UPPER(ats.qr_token) = UPPER(?) AND ats.status = 'active'
+            AND ats.semester = ? AND UPPER(ats.section) = UPPER(?)
+          ORDER BY ats.started_at DESC
+          LIMIT 1
+        `).get(qr, req.user.profile.semester, req.user.profile.section));
 
-  if (!session) {
-    return res.status(404).json({
-      error: pin ? 'No active attendance session matches this PIN' : 'No active attendance session matches this QR code',
+    const session = await findWithServerlessSync(findSession);
+
+    if (!session) {
+      return res.status(404).json({
+        error: pin ? 'No active attendance session matches this PIN' : 'No active attendance session matches this QR code',
+      });
+    }
+
+    if (new Date() > new Date(session.pin_expires_at)) {
+      return res.status(400).json({ error: 'This attendance PIN has expired' });
+    }
+
+    const myRecord = db.prepare('SELECT * FROM attendance_records WHERE session_id = ? AND student_id = ?')
+      .get(session.id, req.user.studentId);
+
+    const { pin_code, qr_token, ...safeSession } = session;
+    res.json({
+      session: {
+        ...safeSession,
+        subject_label: `${session.subject_code} — ${session.subject_name}`,
+        hall_label: formatHallLabel(session),
+        time_label: resolveSessionTimeLabel(session),
+        myRecord: myRecord || null,
+      },
     });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to lookup session', details: err.message });
   }
-
-  if (new Date() > new Date(session.pin_expires_at)) {
-    return res.status(400).json({ error: 'This attendance PIN has expired' });
-  }
-
-  const myRecord = db.prepare('SELECT * FROM attendance_records WHERE session_id = ? AND student_id = ?')
-    .get(session.id, req.user.studentId);
-
-  const { pin_code, qr_token, ...safeSession } = session;
-  res.json({
-    session: {
-      ...safeSession,
-      subject_label: `${session.subject_code} — ${session.subject_name}`,
-      hall_label: formatHallLabel(session),
-      time_label: resolveSessionTimeLabel(session),
-      myRecord: myRecord || null,
-    },
-  });
 }
 
 async function listAttendanceSessions(req, res) {
@@ -255,40 +271,48 @@ async function listAttendanceSessions(req, res) {
   res.json({ sessions: sanitized });
 }
 
-function closeAttendanceSession(req, res) {
-  const { id } = req.params;
-  const session = db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id);
-  if (!session) return res.status(404).json({ error: 'Session not found' });
-
-  db.prepare(`UPDATE attendance_sessions SET status = 'closed', ended_at = datetime('now') WHERE id = ?`).run(id);
-
-  // Auto-mark unmarked students in this semester/section as 'Not Present'
-  const students = db.prepare('SELECT id FROM students WHERE semester = ? AND UPPER(section) = UPPER(?)')
-    .all(session.semester, session.section);
-  const insertAbsent = db.prepare(`
-    INSERT OR IGNORE INTO attendance_records (id, session_id, student_id, status, location_verified, pin_verified, face_verified)
-    VALUES (?, ?, ?, 'Not Present', 0, 0, 0)
-  `);
-  students.forEach((stu) => insertAbsent.run(uuid(), id, stu.id));
-
-  logAudit({
-    actorUserId: req.user.id,
-    actorName: req.user.full_name,
-    actorRole: req.user.role,
-    action: 'ATTENDANCE_SESSION_CLOSED',
-    entityType: 'attendance_session',
-    entityId: id,
-    details: 'Closed attendance session and finalized absent records',
-    ipAddress: req.ip,
-  });
-
-  res.json({ message: 'Attendance session closed' });
-}
-
-function deleteAttendanceSession(req, res) {
+async function closeAttendanceSession(req, res) {
   try {
     const { id } = req.params;
-    const session = db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id);
+    const session = await findWithServerlessSync(() =>
+      db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id)
+    );
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+
+    db.prepare(`UPDATE attendance_sessions SET status = 'closed', ended_at = datetime('now') WHERE id = ?`).run(id);
+
+    // Auto-mark unmarked students in this semester/section as 'Not Present'
+    const students = db.prepare('SELECT id FROM students WHERE semester = ? AND UPPER(section) = UPPER(?)')
+      .all(session.semester, session.section);
+    const insertAbsent = db.prepare(`
+      INSERT OR IGNORE INTO attendance_records (id, session_id, student_id, status, location_verified, pin_verified, face_verified)
+      VALUES (?, ?, ?, 'Not Present', 0, 0, 0)
+    `);
+    students.forEach((stu) => insertAbsent.run(uuid(), id, stu.id));
+
+    logAudit({
+      actorUserId: req.user.id,
+      actorName: req.user.full_name,
+      actorRole: req.user.role,
+      action: 'ATTENDANCE_SESSION_CLOSED',
+      entityType: 'attendance_session',
+      entityId: id,
+      details: 'Closed attendance session and finalized absent records',
+      ipAddress: req.ip,
+    });
+
+    res.json({ message: 'Attendance session closed' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to close attendance session', details: err.message });
+  }
+}
+
+async function deleteAttendanceSession(req, res) {
+  try {
+    const { id } = req.params;
+    const session = await findWithServerlessSync(() =>
+      db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(id)
+    );
     if (!session) {
       return res.status(404).json({ error: 'Session not found' });
     }
@@ -323,7 +347,9 @@ async function markAttendance(req, res) {
       sessionId, latitude, longitude, pinCode, qrToken = '',
     } = req.body;
 
-    const session = db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(sessionId);
+    const session = await findWithServerlessSync(() =>
+      db.prepare('SELECT * FROM attendance_sessions WHERE id = ?').get(sessionId)
+    );
     if (!session) return res.status(404).json({ error: 'Attendance session not found' });
     if (session.status !== 'active') {
       return res.status(400).json({ error: 'This attendance session is closed' });
@@ -593,29 +619,33 @@ function getMyAttendance(req, res) {
   });
 }
 
-function getSessionRecords(req, res) {
-  const { sessionId } = req.params;
-  const session = db.prepare(`
-    SELECT ats.*, sub.code as subject_code, sub.name as subject_name
-    FROM attendance_sessions ats
-    JOIN subjects sub ON sub.id = ats.subject_id
-    WHERE ats.id = ?
-  `).get(sessionId);
+async function getSessionRecords(req, res) {
+  try {
+    const { sessionId } = req.params;
+    const session = await findWithServerlessSync(() => db.prepare(`
+      SELECT ats.*, sub.code as subject_code, sub.name as subject_name
+      FROM attendance_sessions ats
+      JOIN subjects sub ON sub.id = ats.subject_id
+      WHERE ats.id = ?
+    `).get(sessionId));
 
-  if (!session) return res.status(404).json({ error: 'Session not found' });
+    if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  const records = db.prepare(`
-    SELECT stu.id as student_id, stu.register_no, stu.roll_no, stu.name,
-           COALESCE(ar.status, 'Not Marked') as status,
-           ar.location_verified, ar.distance_meters, ar.pin_verified, ar.face_verified,
-           ar.face_fallback_manual, ar.qr_verified, ar.marked_at, ar.correction_reason, ar.corrected_at
-    FROM students stu
-    LEFT JOIN attendance_records ar ON ar.student_id = stu.id AND ar.session_id = ?
-    WHERE stu.semester = ? AND UPPER(stu.section) = UPPER(?)
-    ORDER BY stu.register_no ASC
-  `).all(sessionId, session.semester, session.section);
+    const records = db.prepare(`
+      SELECT stu.id as student_id, stu.register_no, stu.roll_no, stu.name,
+             COALESCE(ar.status, 'Not Marked') as status,
+             ar.location_verified, ar.distance_meters, ar.pin_verified, ar.face_verified,
+             ar.face_fallback_manual, ar.qr_verified, ar.marked_at, ar.correction_reason, ar.corrected_at
+      FROM students stu
+      LEFT JOIN attendance_records ar ON ar.student_id = stu.id AND ar.session_id = ?
+      WHERE stu.semester = ? AND UPPER(stu.section) = UPPER(?)
+      ORDER BY stu.register_no ASC
+    `).all(sessionId, session.semester, session.section);
 
-  res.json({ session, records });
+    res.json({ session, records });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load session records', details: err.message });
+  }
 }
 
 function correctAttendance(req, res) {

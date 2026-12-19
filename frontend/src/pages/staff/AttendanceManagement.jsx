@@ -230,10 +230,13 @@ export default function AttendanceManagement() {
     setNotice(null);
     try {
       const created = await createAttendanceSession(form);
-      await loadData();
-      await inspectSession(created);
+      setSelectedSession(created);
       setMainView('sessions');
       setNotice({ type: 'success', text: `Session started — PIN ${created.pin_code} is now live.` });
+      await Promise.all([
+        loadData(),
+        inspectSession(created).catch(() => {}),
+      ]);
     } catch (err) {
       setNotice({ type: 'error', text: err.response?.data?.error || 'Could not start attendance session.' });
     } finally {

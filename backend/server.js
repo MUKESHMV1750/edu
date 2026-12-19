@@ -164,7 +164,7 @@ if (isServerless) {
         flushed = true;
         let timer;
         const timeoutPromise = new Promise((resolve) => {
-          timer = setTimeout(resolve, 2500);
+          timer = setTimeout(resolve, 10000);
         });
         Promise.race([flushPendingSync(), timeoutPromise])
           .then(() => {

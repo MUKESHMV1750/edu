@@ -1,43 +1,55 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
 import Login from './pages/Login';
-import StudentLayout from './layouts/StudentLayout';
-import StaffLayout from './layouts/StaffLayout';
-import AdminLayout from './layouts/AdminLayout';
 
-// Student Pages
-import StudentDashboard from './pages/student/Dashboard';
-import StudentProfile from './pages/student/Profile';
-import StudentAttendance from './pages/student/Attendance';
-import StudentAssignments from './pages/student/Assignments';
-import StudentTimetable from './pages/student/Timetable';
-import StudentClassroomBooking from './pages/student/ClassroomBooking';
-import StudentLiveClass from './pages/student/LiveClass';
-import StudentInternalMarks from './pages/student/InternalMarks';
-import StudentAcademicReport from './pages/student/AcademicReport';
-import StudentMaterialsAndFeedback from './pages/student/MaterialsAndFeedback';
+const StudentLayout = lazy(() => import('./layouts/StudentLayout'));
+const StaffLayout = lazy(() => import('./layouts/StaffLayout'));
+const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 
-// Staff Pages
-import StaffDashboard from './pages/staff/Dashboard';
-import StudentManagement from './pages/staff/StudentManagement';
-import AttendanceManagement from './pages/staff/AttendanceManagement';
-import AssignmentManagement from './pages/staff/AssignmentManagement';
-import BookingManagement from './pages/staff/BookingManagement';
-import TimetableManagement from './pages/staff/TimetableManagement';
-import LiveClassManagement from './pages/staff/LiveClassManagement';
-import MarksManagement from './pages/staff/MarksManagement';
-import ReportsAndMaterials from './pages/staff/ReportsAndMaterials';
+// Student Pages (Code-Split Lazy Routes)
+const StudentDashboard = lazy(() => import('./pages/student/Dashboard'));
+const StudentProfile = lazy(() => import('./pages/student/Profile'));
+const StudentAttendance = lazy(() => import('./pages/student/Attendance'));
+const StudentAssignments = lazy(() => import('./pages/student/Assignments'));
+const StudentTimetable = lazy(() => import('./pages/student/Timetable'));
+const StudentClassroomBooking = lazy(() => import('./pages/student/ClassroomBooking'));
+const StudentLiveClass = lazy(() => import('./pages/student/LiveClass'));
+const StudentInternalMarks = lazy(() => import('./pages/student/InternalMarks'));
+const StudentAcademicReport = lazy(() => import('./pages/student/AcademicReport'));
+const StudentMaterialsAndFeedback = lazy(() => import('./pages/student/MaterialsAndFeedback'));
 
-// Admin Pages
-import AdminDashboard from './pages/admin/Dashboard';
-import UserManagement from './pages/admin/UserManagement';
-import DepartmentManagement from './pages/admin/DepartmentManagement';
-import ClassroomManagement from './pages/admin/ClassroomManagement';
-import SystemSettings from './pages/admin/SystemSettings';
-import StudentLogoutTiming from './pages/shared/StudentLogoutTiming';
-import StudentsPortal from './pages/shared/StudentsPortal';
+// Staff Pages (Code-Split Lazy Routes)
+const StaffDashboard = lazy(() => import('./pages/staff/Dashboard'));
+const StudentManagement = lazy(() => import('./pages/staff/StudentManagement'));
+const AttendanceManagement = lazy(() => import('./pages/staff/AttendanceManagement'));
+const AssignmentManagement = lazy(() => import('./pages/staff/AssignmentManagement'));
+const BookingManagement = lazy(() => import('./pages/staff/BookingManagement'));
+const TimetableManagement = lazy(() => import('./pages/staff/TimetableManagement'));
+const LiveClassManagement = lazy(() => import('./pages/staff/LiveClassManagement'));
+const MarksManagement = lazy(() => import('./pages/staff/MarksManagement'));
+const ReportsAndMaterials = lazy(() => import('./pages/staff/ReportsAndMaterials'));
+
+// Admin Pages (Code-Split Lazy Routes)
+const AdminDashboard = lazy(() => import('./pages/admin/Dashboard'));
+const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
+const DepartmentManagement = lazy(() => import('./pages/admin/DepartmentManagement'));
+const ClassroomManagement = lazy(() => import('./pages/admin/ClassroomManagement'));
+const SystemSettings = lazy(() => import('./pages/admin/SystemSettings'));
+const StudentLogoutTiming = lazy(() => import('./pages/shared/StudentLogoutTiming'));
+const StudentsPortal = lazy(() => import('./pages/shared/StudentsPortal'));
+
+function PortalLoader() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-appBg text-sm font-semibold text-slate-500">
+      <div className="flex items-center gap-2.5 px-5 py-3 rounded-2xl bg-white shadow-card border border-slate-100">
+        <span className="w-2.5 h-2.5 rounded-full bg-brand animate-pulse" />
+        Loading SEDMS Portal...
+      </div>
+    </div>
+  );
+}
 
 function ProtectedRoute({ allowedRoles, children }) {
   const { user, loading } = useAuth();
@@ -66,7 +78,8 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Routes>
+        <Suspense fallback={<PortalLoader />}>
+          <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/" element={<RootRedirect />} />
 
@@ -142,7 +155,8 @@ export default function App() {
           </Route>
 
           <Route path="*" element={<RootRedirect />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

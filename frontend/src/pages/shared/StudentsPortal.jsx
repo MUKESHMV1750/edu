@@ -255,7 +255,7 @@ export default function StudentsPortal() {
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-2xl border border-slate-200 bg-appBg flex items-center justify-center overflow-hidden shrink-0">
                 {previewSrc ? (
-                  <img src={previewSrc} alt="Logo preview" className="w-full h-full object-contain p-1" />
+                  <img src={previewSrc} alt="Logo preview" loading="lazy" decoding="async" className="w-full h-full object-contain p-1" />
                 ) : (
                   <ImageIcon className="w-5 h-5 text-gray-400" />
                 )}
@@ -386,6 +386,8 @@ export default function StudentsPortal() {
                         <img
                           src={imgSrc}
                           alt={card.title}
+                          loading="lazy"
+                          decoding="async"
                           draggable={false}
                           onError={() => setBrokenLogos((prev) => ({ ...prev, [card.id]: true }))}
                           className="w-full h-full object-contain"

@@ -4,6 +4,7 @@ const http = require('http');
 const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
+const compression = require('compression');
 
 // Initialize database schema & seed data on boot
 require('./config/db');
@@ -100,6 +101,7 @@ app.use((req, res, next) => {
   return next();
 });
 
+app.use(compression({ threshold: 1024 }));
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(
   cors({
@@ -117,7 +119,7 @@ if (isServerless) {
   let serverlessInitPromise = null;
   let refreshPullPromise = null;
   let lastPullAt = 0;
-  const PULL_TTL_MS = 5000;
+  const PULL_TTL_MS = 8000;
 
   const ensureReady = async (req) => {
     if (!serverlessInitPromise) {
@@ -130,7 +132,12 @@ if (isServerless) {
       return;
     }
     await serverlessInitPromise;
-    if (req.method === 'GET' && req.path !== '/' && req.path !== '/api/health') {
+    if (
+      req.method === 'GET' &&
+      req.path !== '/' &&
+      req.path !== '/api/health' &&
+      !req.path.startsWith('/uploads/')
+    ) {
       if (refreshPullPromise) {
         await refreshPullPromise;
       } else if (Date.now() - lastPullAt > PULL_TTL_MS) {
@@ -184,7 +191,7 @@ if (isServerless) {
 }
 
 // Static file downloads for uploaded assignments, materials, presentations
-app.use('/uploads', express.static(uploadsRoot));
+app.use('/uploads', express.static(uploadsRoot, { maxAge: '1d', etag: true }));
 
 // Root & Health endpoints
 app.get('/', (req, res) => {

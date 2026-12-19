@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, User, ShieldCheck, ArrowRight, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import eduImg from '../assets/edu.png';
+import eduImg from '../assets/edu.webp';
 
 export default function Login() {
   const { login } = useAuth();
@@ -58,6 +58,8 @@ export default function Login() {
                 <img
                   src="https://aufeatlibrary.github.io/new%20image/logo.png"
                   alt="Annamalai University Logo"
+                  loading="eager"
+                  decoding="async"
                   className="w-full h-full object-contain"
                 />
               </div>
@@ -82,6 +84,10 @@ export default function Login() {
             <img
               src={eduImg}
               alt="EduSync — Integrated Smart Academic Management"
+              width="840"
+              height="560"
+              decoding="async"
+              fetchPriority="high"
               className="w-full max-w-[420px] object-contain rounded-2xl bg-white p-2.5 shadow-card"
             />
           </div>

@@ -75,6 +75,8 @@ export default function StudentTimetable() {
             <img
               src={getFileUrl(latestImage.image_url)}
               alt={`Timetable Sem ${latestImage.semester} Sec ${latestImage.section}`}
+              loading="lazy"
+              decoding="async"
               className="w-full max-h-[520px] object-contain mx-auto cursor-pointer"
               onClick={() => setFullscreenOpen(true)}
             />
@@ -108,6 +110,8 @@ export default function StudentTimetable() {
             <img
               src={getFileUrl(latestImage.image_url)}
               alt="Fullscreen Timetable"
+              loading="lazy"
+              decoding="async"
               className="max-w-full max-h-full rounded-2xl shadow-2xl object-contain"
             />
           </div>

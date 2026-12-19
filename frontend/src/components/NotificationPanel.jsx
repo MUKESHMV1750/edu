@@ -8,11 +8,17 @@ export default function NotificationPanel({ onClose }) {
   const [notifications, setNotifications] = useState([]);
   const [showPublish, setShowPublish] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState({ title: '', message: '', category: 'Announcement', targetRole: 'all', targetSemester: '' });
 
   const loadNotifications = async () => {
-    const { data } = await api.get('/department/notifications');
-    setNotifications(data.notifications || []);
+    try {
+      const { data } = await api.get('/department/notifications');
+      setNotifications(data.notifications || []);
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(err.response?.data?.error || 'Could not load notifications.');
+    }
   };
 
   useEffect(() => {
@@ -24,21 +30,33 @@ export default function NotificationPanel({ onClose }) {
   };
 
   const markRead = async (id) => {
-    await api.post(`/department/notifications/${id}/read`);
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: 1 } : n)));
-    notifySync();
+    try {
+      await api.post(`/department/notifications/${id}/read`);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: 1 } : n)));
+      notifySync();
+    } catch {
+      setErrorMsg('Failed to mark notification as read.');
+    }
   };
 
   const markAllRead = async () => {
-    await api.post('/department/notifications/read-all');
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
-    notifySync();
+    try {
+      await api.post('/department/notifications/read-all');
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
+      notifySync();
+    } catch {
+      setErrorMsg('Failed to mark all notifications as read.');
+    }
   };
 
   const dismissOne = async (id) => {
-    await api.delete(`/department/notifications/${id}`);
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
-    notifySync();
+    try {
+      await api.delete(`/department/notifications/${id}`);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      notifySync();
+    } catch {
+      setErrorMsg('Failed to dismiss notification.');
+    }
   };
 
   const clearAll = async () => {
@@ -48,6 +66,8 @@ export default function NotificationPanel({ onClose }) {
       await api.delete('/department/notifications/clear');
       setNotifications([]);
       notifySync();
+    } catch {
+      setErrorMsg('Failed to clear notifications.');
     } finally {
       setClearing(false);
     }
@@ -55,11 +75,15 @@ export default function NotificationPanel({ onClose }) {
 
   const handlePublish = async (e) => {
     e.preventDefault();
-    await api.post('/department/notifications', form);
-    setForm({ title: '', message: '', category: 'Announcement', targetRole: 'all', targetSemester: '' });
-    setShowPublish(false);
-    await loadNotifications();
-    notifySync();
+    try {
+      await api.post('/department/notifications', form);
+      setForm({ title: '', message: '', category: 'Announcement', targetRole: 'all', targetSemester: '' });
+      setShowPublish(false);
+      await loadNotifications();
+      notifySync();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.error || 'Failed to publish announcement.');
+    }
   };
 
   return (
@@ -156,6 +180,12 @@ export default function NotificationPanel({ onClose }) {
               Send Notification
             </button>
           </form>
+        )}
+
+        {errorMsg && (
+          <div className="mx-4 mt-3 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs font-bold">
+            {errorMsg}
+          </div>
         )}
 
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">

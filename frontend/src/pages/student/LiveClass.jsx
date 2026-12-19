@@ -276,15 +276,22 @@ export default function StudentLiveClass() {
 
     loadClasses();
 
-    const pollTimer = setInterval(() => {
+    let pollInFlight = false;
+    const pollTimer = setInterval(async () => {
+      if (document.hidden || pollInFlight) return;
       if (
         activeClassRef.current ||
         pendingJoinIdsRef.current.size > 0 ||
         pendingRejoinIdsRef.current.size > 0
       ) {
-        loadClasses();
+        pollInFlight = true;
+        try {
+          await loadClasses();
+        } finally {
+          pollInFlight = false;
+        }
       }
-    }, 2500);
+    }, 3000);
 
     return () => {
       clearInterval(pollTimer);

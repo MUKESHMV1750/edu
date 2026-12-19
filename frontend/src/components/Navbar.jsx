@@ -21,9 +21,16 @@ export default function Navbar({ onToggleSidebar, onOpenNotifications, onOpenPas
       return;
     }
     let mounted = true;
-    const fetchUnreadCount = () => {
+    let lastFetchedAt = 0;
+    let inFlight = false;
+    const fetchUnreadCount = (force = false) => {
+      if (inFlight || (!force && document.hidden)) return;
+      const now = Date.now();
+      if (!force && now - lastFetchedAt < 2000) return;
+      inFlight = true;
       api.get('/department/notifications')
         .then(({ data }) => {
+          lastFetchedAt = Date.now();
           if (mounted) {
             const count = typeof data.unreadCount === 'number'
               ? data.unreadCount
@@ -31,17 +38,26 @@ export default function Navbar({ onToggleSidebar, onOpenNotifications, onOpenPas
             setUnreadCount(count);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
     };
-    fetchUnreadCount();
-    const timer = setInterval(fetchUnreadCount, 10000);
-    window.addEventListener('notifications-updated', fetchUnreadCount);
-    window.addEventListener('focus', fetchUnreadCount);
+    const handleForcedUpdate = () => fetchUnreadCount(true);
+    const handleVisibility = () => {
+      if (!document.hidden) fetchUnreadCount(false);
+    };
+    fetchUnreadCount(true);
+    const timer = setInterval(() => fetchUnreadCount(false), 30000);
+    window.addEventListener('notifications-updated', handleForcedUpdate);
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       mounted = false;
       clearInterval(timer);
-      window.removeEventListener('notifications-updated', fetchUnreadCount);
-      window.removeEventListener('focus', fetchUnreadCount);
+      window.removeEventListener('notifications-updated', handleForcedUpdate);
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [user?.id, user?.role]);
 

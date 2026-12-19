@@ -192,7 +192,7 @@ export default function TimetableManagement() {
           {imgPreview && (
             <div className="p-3 rounded-2xl bg-white border border-slate-200">
               <p className="text-[11px] font-bold text-gray-400 mb-2">Preview Before Upload:</p>
-              <img src={imgPreview} alt="Timetable preview" className="max-h-60 rounded-xl object-contain mx-auto" />
+              <img src={imgPreview} alt="Timetable preview" loading="lazy" decoding="async" className="max-h-60 rounded-xl object-contain mx-auto" />
             </div>
           )}
 
@@ -272,6 +272,8 @@ export default function TimetableManagement() {
                         <img
                           src={getFileUrl(img.image_url)}
                           alt={`Sem ${img.semester} Batch ${img.section}`}
+                          loading="lazy"
+                          decoding="async"
                           className="w-16 h-11 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
                         />
                         <div className="min-w-0">
@@ -353,6 +355,8 @@ export default function TimetableManagement() {
               <img
                 src={getFileUrl(viewingImage.image_url)}
                 alt={`Sem ${viewingImage.semester} Batch ${viewingImage.section}`}
+                loading="lazy"
+                decoding="async"
                 className="max-w-full max-h-[68vh] object-contain rounded-xl"
               />
             </div>

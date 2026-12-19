@@ -81,18 +81,25 @@ export default function LiveClassManagement() {
       loadAll();
     });
 
+    let pollInFlight = false;
     const pollTimer = setInterval(async () => {
-      loadAll().catch(() => {});
-      if (activeClassRef.current?.id) {
-        try {
-          const { data } = await api.get(`/live-classes/${activeClassRef.current.id}/participants`);
-          setParticipants(data.participants || []);
-          setActivities(data.activities || []);
-        } catch {
-          // ignore transient poll error
+      if (document.hidden || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        await loadAll().catch(() => {});
+        if (activeClassRef.current?.id) {
+          try {
+            const { data } = await api.get(`/live-classes/${activeClassRef.current.id}/participants`);
+            setParticipants(data.participants || []);
+            setActivities(data.activities || []);
+          } catch {
+            // ignore transient poll error
+          }
         }
+      } finally {
+        pollInFlight = false;
       }
-    }, 3000);
+    }, 4000);
 
     return () => {
       clearInterval(pollTimer);

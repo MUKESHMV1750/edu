@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense, lazy } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, UserCheck, ClipboardList, Building2,
@@ -6,8 +6,9 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Sidebar from '../components/Sidebar';
-import NotificationPanel from '../components/NotificationPanel';
-import ChangePasswordModal from '../components/ChangePasswordModal';
+
+const NotificationPanel = lazy(() => import('../components/NotificationPanel'));
+const ChangePasswordModal = lazy(() => import('../components/ChangePasswordModal'));
 
 const staffMenu = [
   { to: '/staff', label: 'Overview & Analytics', icon: LayoutDashboard, end: true },
@@ -40,7 +41,9 @@ export default function StaffLayout() {
           onOpenPasswordModal={() => setPwdOpen(true)}
         />
         <main className="flex-1 w-full min-w-0 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-8 max-w-7xl mx-auto screen-fade">
-          <Outlet />
+          <Suspense fallback={<div className="py-16 text-center text-xs font-semibold text-gray-400">Loading view...</div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 
@@ -66,8 +69,10 @@ export default function StaffLayout() {
         </NavLink>
       </nav>
 
-      {notifOpen && <NotificationPanel onClose={() => setNotifOpen(false)} />}
-      {pwdOpen && <ChangePasswordModal onClose={() => setPwdOpen(false)} />}
+      <Suspense fallback={null}>
+        {notifOpen && <NotificationPanel onClose={() => setNotifOpen(false)} />}
+        {pwdOpen && <ChangePasswordModal onClose={() => setPwdOpen(false)} />}
+      </Suspense>
     </div>
   );
 }

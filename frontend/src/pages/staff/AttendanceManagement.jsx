@@ -127,17 +127,22 @@ export default function AttendanceManagement() {
   useEffect(() => {
     if (!selectedSession?.id) return;
     let cancelled = false;
+    let pollInFlight = false;
     const refreshRecords = async () => {
+      if (cancelled || pollInFlight || document.hidden) return;
+      pollInFlight = true;
       try {
         const data = await getSessionRecords(selectedSession.id);
         if (!cancelled) setSessionRecords(data.records || []);
       } catch {
         // Ignore transient polling failures
+      } finally {
+        pollInFlight = false;
       }
     };
     refreshRecords();
     if (selectedSession.status !== 'active') return;
-    const timer = setInterval(refreshRecords, 5000);
+    const timer = setInterval(refreshRecords, 6000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -1065,7 +1070,7 @@ export default function AttendanceManagement() {
               </p>
               {selectedSession.qrDataUrl ? (
                 <div className="bg-white p-2.5 rounded-2xl shadow-lg mt-1">
-                  <img src={selectedSession.qrDataUrl} alt="Attendance QR" className="w-32 h-32 object-contain" />
+                  <img src={selectedSession.qrDataUrl} alt="Attendance QR" loading="lazy" decoding="async" className="w-32 h-32 object-contain" />
                 </div>
               ) : (
                 <div className="px-4 py-2 rounded-xl bg-white/10 text-[11px] font-semibold text-indigo-100">

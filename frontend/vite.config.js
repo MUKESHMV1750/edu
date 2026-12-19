@@ -12,7 +12,7 @@ export default defineConfig({
           'network-vendor': ['axios', 'socket.io-client'],
           'pdf-vendor': ['jspdf', 'jspdf-autotable'],
           'excel-vendor': ['xlsx'],
-          'qr-ui-vendor': ['lucide-react', 'jsqr', 'qrcode.react'],
+          'qr-ui-vendor': ['lucide-react', 'jsqr'],
         },
       },
     },

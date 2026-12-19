@@ -33,15 +33,18 @@ if (typeof db.transaction !== 'function') {
   };
 }
 
-// Enable WAL locally (skip on serverless ephemeral /tmp filesystems) and foreign keys
+// Enable WAL locally (skip on serverless ephemeral /tmp filesystems) and tune SQLite performance
 if (!isServerless) {
   try {
     db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA synchronous = NORMAL;');
   } catch {
     // Fallback to default journal mode if WAL is unsupported
   }
 }
 db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA temp_store = MEMORY;');
+db.exec('PRAGMA cache_size = -16000;');
 
 function uuid() {
   return crypto.randomUUID();
@@ -455,6 +458,22 @@ function initializeSchema() {
       value TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE INDEX IF NOT EXISTS idx_students_sem_sec_reg ON students(semester, section, register_no);
+    CREATE INDEX IF NOT EXISTS idx_subjects_sem_staff ON subjects(semester, staff_id);
+    CREATE INDEX IF NOT EXISTS idx_timetable_sem_sec_day ON timetable(semester, section, day_of_week, period_number);
+    CREATE INDEX IF NOT EXISTS idx_att_sessions_sem_sec_status ON attendance_sessions(semester, section, status, started_at);
+    CREATE INDEX IF NOT EXISTS idx_att_records_session_student ON attendance_records(session_id, student_id, status);
+    CREATE INDEX IF NOT EXISTS idx_assignments_sem_sec_deadline ON assignments(semester, section, deadline);
+    CREATE INDEX IF NOT EXISTS idx_assign_subs_assign_student ON assignment_submissions(assignment_id, student_id);
+    CREATE INDEX IF NOT EXISTS idx_live_classes_sem_sec_status ON live_classes(semester, section, status);
+    CREATE INDEX IF NOT EXISTS idx_live_parts_class_student ON live_class_participants(live_class_id, student_id);
+    CREATE INDEX IF NOT EXISTS idx_internal_marks_stu_sub_pub ON internal_marks(student_id, subject_id, semester, is_published);
+    CREATE INDEX IF NOT EXISTS idx_notifications_created_role ON notifications(created_at, target_role, target_user_id);
+    CREATE INDEX IF NOT EXISTS idx_notif_reads_user ON notification_reads(user_id, notification_id);
+    CREATE INDEX IF NOT EXISTS idx_notif_dismiss_user ON notification_dismissals(user_id, notification_id);
+    CREATE INDEX IF NOT EXISTS idx_portal_cards_sort ON students_portal_cards(sort_order, created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_role ON audit_logs(created_at, actor_role);
   `);
 
   // Safe migration for existing SQLite databases

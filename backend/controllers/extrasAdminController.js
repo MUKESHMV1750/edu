@@ -76,8 +76,12 @@ async function createStudyMaterial(req, res) {
 }
 
 function deleteStudyMaterial(req, res) {
-  db.prepare('DELETE FROM study_materials WHERE id = ?').run(req.params.id);
-  res.json({ message: 'Study material deleted' });
+  try {
+    db.prepare('DELETE FROM study_materials WHERE id = ?').run(req.params.id);
+    res.json({ message: 'Study material deleted' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete study material', details: err.message });
+  }
 }
 
 // ---------------- Notifications & Announcements ----------------
@@ -641,71 +645,85 @@ async function updateStudentPortalCard(req, res) {
 }
 
 function deleteStudentPortalCard(req, res) {
-  const { id } = req.params;
-  const existing = db.prepare('SELECT * FROM students_portal_cards WHERE id = ?').get(id);
-  if (!existing) return res.status(404).json({ error: 'Portal card not found' });
+  try {
+    const { id } = req.params;
+    const existing = db.prepare('SELECT * FROM students_portal_cards WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Portal card not found' });
 
-  db.prepare('DELETE FROM students_portal_cards WHERE id = ?').run(id);
+    db.prepare('DELETE FROM students_portal_cards WHERE id = ?').run(id);
 
-  logAudit({
-    actorUserId: req.user.id,
-    actorName: req.user.full_name,
-    actorRole: req.user.role,
-    action: 'PORTAL_CARD_DELETED',
-    entityType: 'students_portal_card',
-    entityId: id,
-    details: `Deleted Students' Portal card "${existing.title}"`,
-    ipAddress: req.ip,
-  });
+    logAudit({
+      actorUserId: req.user.id,
+      actorName: req.user.full_name,
+      actorRole: req.user.role,
+      action: 'PORTAL_CARD_DELETED',
+      entityType: 'students_portal_card',
+      entityId: id,
+      details: `Deleted Students' Portal card "${existing.title}"`,
+      ipAddress: req.ip,
+    });
 
-  res.json({ message: 'Portal card deleted' });
+    res.json({ message: 'Portal card deleted' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete portal card', details: err.message });
+  }
 }
 
 function reorderStudentPortalCards(req, res) {
-  const { orderedIds } = req.body || {};
-  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
-    return res.status(400).json({ error: 'orderedIds array is required.' });
-  }
-
-  const updateStmt = db.prepare(`UPDATE students_portal_cards SET sort_order = ?, updated_at = datetime('now') WHERE id = ?`);
-  db.exec('BEGIN');
   try {
-    orderedIds.forEach((cardId, idx) => {
-      updateStmt.run(idx, cardId);
+    const { orderedIds } = req.body || {};
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+      return res.status(400).json({ error: 'orderedIds array is required.' });
+    }
+
+    const updateStmt = db.prepare(`UPDATE students_portal_cards SET sort_order = ?, updated_at = datetime('now') WHERE id = ?`);
+    db.exec('BEGIN');
+    try {
+      orderedIds.forEach((cardId, idx) => {
+        updateStmt.run(idx, cardId);
+      });
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
+
+    logAudit({
+      actorUserId: req.user.id,
+      actorName: req.user.full_name,
+      actorRole: req.user.role,
+      action: 'PORTAL_CARDS_REORDERED',
+      entityType: 'students_portal_card',
+      details: `Updated Students' Portal display order (${orderedIds.length} cards)`,
+      ipAddress: req.ip,
     });
-    db.exec('COMMIT');
+
+    const cards = db.prepare(`
+      SELECT spc.*, u.full_name as created_by_name
+      FROM students_portal_cards spc
+      LEFT JOIN users u ON u.id = spc.created_by
+      ORDER BY spc.sort_order ASC, spc.created_at DESC
+    `).all();
+    res.json({ message: 'Portal card order updated', cards });
   } catch (err) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw err;
+    res.status(500).json({ error: 'Failed to reorder portal cards', details: err.message });
   }
-
-  logAudit({
-    actorUserId: req.user.id,
-    actorName: req.user.full_name,
-    actorRole: req.user.role,
-    action: 'PORTAL_CARDS_REORDERED',
-    entityType: 'students_portal_card',
-    details: `Updated Students' Portal display order (${orderedIds.length} cards)`,
-    ipAddress: req.ip,
-  });
-
-  const cards = db.prepare(`
-    SELECT spc.*, u.full_name as created_by_name
-    FROM students_portal_cards spc
-    LEFT JOIN users u ON u.id = spc.created_by
-    ORDER BY spc.sort_order ASC, spc.created_at DESC
-  `).all();
-  res.json({ message: 'Portal card order updated', cards });
 }
 
 function listAuditLogs(req, res) {
   const { role = '', action = '' } = req.query;
-  let query = 'SELECT * FROM audit_logs WHERE 1=1';
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 200));
+  const offset = (page - 1) * limit;
+
+  let whereSql = 'WHERE 1=1';
   const params = [];
-  if (role) { query += ' AND actor_role = ?'; params.push(role); }
-  if (action) { query += ' AND action LIKE ?'; params.push(`%${action}%`); }
-  query += ' ORDER BY created_at DESC LIMIT 200';
-  res.json({ logs: db.prepare(query).all(...params) });
+  if (role) { whereSql += ' AND actor_role = ?'; params.push(role); }
+  if (action) { whereSql += ' AND action LIKE ?'; params.push(`%${action}%`); }
+
+  const total = db.prepare(`SELECT COUNT(*) as c FROM audit_logs ${whereSql}`).get(...params).c;
+  const logs = db.prepare(`SELECT * FROM audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+  res.json({ logs, total, page, limit });
 }
 
 function getDashboardAnalytics(req, res) {

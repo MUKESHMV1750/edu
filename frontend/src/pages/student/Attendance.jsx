@@ -274,7 +274,6 @@ export default function StudentAttendance() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedSession) return;
     setFeedback(null);
 
     if (!pinCode.trim()) {
@@ -286,8 +285,22 @@ export default function StudentAttendance() {
 
     setSubmitting(true);
     try {
+      let targetSession = selectedSession;
+      if (!targetSession) {
+        try {
+          targetSession = await lookupAttendanceSessionByPin(pinCode.trim());
+          setSelectedSession(targetSession);
+        } catch (lookupErr) {
+          setFeedback({
+            type: 'error',
+            text: lookupErr.response?.data?.error || 'No active attendance session found for this PIN.',
+          });
+          return;
+        }
+      }
+
       const res = await markStudentAttendance({
-        sessionId: selectedSession.id,
+        sessionId: targetSession.id,
         latitude: Number(coords.lat),
         longitude: Number(coords.lng),
         pinCode,
@@ -398,12 +411,13 @@ export default function StudentAttendance() {
           )}
         </div>
 
-        {activeSessions.length === 0 ? (
-          <p className="text-xs text-gray-400 py-5 bg-appBg rounded-2xl text-center font-medium">
-            No active attendance sessions right now for your class.
+        {activeSessions.length === 0 && !selectedSession && (
+          <p className="text-xs text-gray-500 px-4 py-2.5 bg-appBg rounded-xl border border-slate-200/70 font-medium">
+            No active attendance session is open right now — you can still enter a session PIN or location below once your staff starts class.
           </p>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-5">
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-5">
             {/* Step 1: PIN Verification + Auto-filled Subject, Hall, Date, Time */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
               <div className="flex items-start gap-3">
@@ -728,7 +742,6 @@ export default function StudentAttendance() {
               </button>
             </div>
           </form>
-        )}
       </div>
 
       {/* QR Code Scanner Modal */}

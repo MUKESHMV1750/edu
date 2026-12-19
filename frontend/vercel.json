@@ -17,11 +17,11 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://edu-seven-henna.vercel.app/api/$1"
+      "destination": "https://edu-bfdk8opn2-ppt17.vercel.app/api/$1"
     },
     {
       "source": "/uploads/(.*)",
-      "destination": "https://edu-seven-henna.vercel.app/uploads/$1"
+      "destination": "https://edu-bfdk8opn2-ppt17.vercel.app/uploads/$1"
     },
     {
       "source": "/(.*)",

@@ -56,16 +56,23 @@ if (isServerless) {
 }
 app.set('io', io);
 
-const allowedOrigins = (process.env.FRONTEND_URL || '')
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://edu-8crv.vercel.app',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+
+const envOrigins = (process.env.FRONTEND_URL || '')
   .split(',')
   .map((s) => s.trim().replace(/\/+$/, ''))
   .filter(Boolean);
+
+const allowedOrigins = [...new Set([...DEFAULT_ALLOWED_ORIGINS, ...envOrigins])];
 
 const isAllowedOrigin = (origin) => {
   if (!origin) return true;
   const normalizedOrigin = origin.replace(/\/+$/, '');
   return (
-    allowedOrigins.length === 0 ||
     allowedOrigins.includes('*') ||
     allowedOrigins.includes(normalizedOrigin) ||
     normalizedOrigin.endsWith('.vercel.app') ||
@@ -83,8 +90,9 @@ app.use((req, res, next) => {
   } else if (!origin) {
     res.setHeader('Access-Control-Allow-Origin', '*');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, Origin');
+  res.setHeader('Access-Control-Max-Age', '86400');
 
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
@@ -97,6 +105,9 @@ app.use(
   cors({
     origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+    optionsSuccessStatus: 204,
   })
 );
 app.use(express.json({ limit: '15mb' }));

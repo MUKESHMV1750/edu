@@ -1,10 +1,24 @@
 import axios from 'axios';
 
 export function normalizeApiBase(rawUrl) {
-  return String(rawUrl || '')
+  const cleaned = String(rawUrl || '')
     .trim()
     .replace(/\/+$/, '')
     .replace(/\/api(?:\/health)?$/i, '');
+
+  if (!cleaned) return '';
+
+  try {
+    const parsed = new URL(cleaned);
+    // Prevent accidentally routing API traffic to Vercel dashboard URLs
+    if (parsed.hostname === 'vercel.com' || parsed.hostname.endsWith('.vercel.com')) {
+      console.warn('[API Config] Ignoring invalid Vercel dashboard URL in VITE_API_URL:', cleaned);
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return cleaned;
+  }
 }
 
 const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL);
